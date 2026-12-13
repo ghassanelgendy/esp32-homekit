@@ -113,6 +113,16 @@ const unsigned long LED_TIMER_FULL_SCALE_MS = 120UL * 60UL * 1000UL; // 120 minu
 unsigned long last_led_command_time = 0;
 const unsigned long LED_REFRESH_INTERVAL_MS = 3600000UL; // 1 hour
 
+// Boot-time LED power-off sequence: cheap IR LED controllers default to
+// ON + FADE after a sudden power outage. Send discrete LED_OFF (0xF740BF)
+// right on boot and a few staggered retries in case the LED strip's 12V
+// supply wakes up slower than the ESP32. Cancelled immediately if the user
+// sends any LED power-on/color/mode command.
+const unsigned long LED_BOOT_OFF_DELAYS_MS[] = { 1500UL, 3500UL, 6000UL };
+const uint8_t LED_BOOT_OFF_COUNT = sizeof(LED_BOOT_OFF_DELAYS_MS) / sizeof(LED_BOOT_OFF_DELAYS_MS[0]);
+uint8_t ledBootOffStep = 0;
+unsigned long bootStartTime = 0;
+
 // --- AC NVS Persistence ---
 struct AcSnapshot {
   float temp;
@@ -651,6 +661,7 @@ void handleSerialCommand(char* cmd) {
     char* arg = cmd + 14;
     bool on = (strcmp(arg, "1") == 0 || strcmp(arg, "on") == 0);
     led_power = on;
+    ledBootOffStep = LED_BOOT_OFF_COUNT; // Cancel boot-off retries once controlled
     if (on) {
       ledPress(LED_ON, IR_GAP_LED_POWER_ON);
       applyLedModeOrColor();
@@ -762,6 +773,13 @@ void setup() {
   loadAcState();
   loadLampState();
 
+  // Force LED strip OFF on boot (counters LED controller power-outage ON+FADE default)
+  led_power = false;
+  led_mode_level = 1;
+  bootStartTime = millis();
+  ledBootOffStep = 0;
+  ledPress(LED_OFF, IR_GAP_SINGLE);
+
   Serial.println("\n[ESP32] Homelab USB Controller Ready. Baud: 115200");
 }
 
@@ -811,6 +829,16 @@ void loop() {
   if (led_power && (millis() - last_led_command_time >= LED_REFRESH_INTERVAL_MS)) {
     last_led_command_time = millis();
     applyLedModeOrColor();
+  }
+
+  // 5b. Boot-time LED OFF retries (handles power-outage ON+FADE default)
+  if (ledBootOffStep < LED_BOOT_OFF_COUNT) {
+    if (led_power) {
+      ledBootOffStep = LED_BOOT_OFF_COUNT;
+    } else if (millis() - bootStartTime >= LED_BOOT_OFF_DELAYS_MS[ledBootOffStep]) {
+      ledPress(LED_OFF, IR_GAP_SINGLE);
+      ledBootOffStep++;
+    }
   }
 
   // 6. Persist AC state to flash once adjustments settle
