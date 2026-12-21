@@ -613,14 +613,42 @@ def _av_is_actually_playing():
     except Exception:
         return not url_paused
 
-def _av_start(index):
+def _validate_audio_file(fpath):
+    """Verify a local audio file exists, is non-empty, and AVAudioPlayer can decode it.
+    Returns (ok, duration_seconds)."""
+    try:
+        if not fpath or not os.path.exists(fpath) or os.path.getsize(fpath) < 128:
+            return False, 0.0
+        nsurl = msg(objc.objc_getClass('NSURL'), 'fileURLWithPath:', to_ns(fpath), argtypes=[ctypes.c_void_p])
+        if not nsurl:
+            return False, 0.0
+        err = ctypes.c_void_p(0)
+        ap = msg(msg(objc.objc_getClass('AVAudioPlayer'), 'alloc'),
+                 'initWithContentsOfURL:error:', nsurl, ctypes.byref(err),
+                 argtypes=[ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)])
+        if not ap:
+            return False, 0.0
+        dur = 0.0
+        try:
+            dur = float(msg(ap, 'duration', restype=ctypes.c_double))
+        except Exception:
+            dur = 0.0
+        msg(ap, 'release')
+        if dur <= 0.0:
+            return False, 0.0
+        return True, dur
+    except Exception, e:
+        print '[iPod Server] _validate_audio_file error:', e
+        return False, 0.0
+
+def _av_start(index, step=1):
     global av_player, av_is_audio_player, url_index, url_paused, url_elapsed, url_last_tick, url_started_at, url_last_pos, user_paused
     player_lock.acquire()
     try:
         if not url_queue:
             return False
-        url_index = index % len(url_queue)
-        item = url_queue[url_index]
+        qlen = len(url_queue)
+        step_dir = -1 if step < 0 else 1
         _av_stop_current()
         user_paused = True
         try:
@@ -629,42 +657,82 @@ def _av_start(index):
             pass
         init_audio_session()
 
-        fpath = _loc_to_filepath(item['loc'])
-        if fpath and os.path.exists(fpath):
-            nsurl = msg(objc.objc_getClass('NSURL'), 'fileURLWithPath:', to_ns(fpath), argtypes=[ctypes.c_void_p])
-            if nsurl:
+        for attempt in range(qlen):
+            cand_idx = (index + attempt * step_dir) % qlen
+            item = url_queue[cand_idx]
+            loc = item.get('loc') or ''
+            is_remote = loc.startswith('http://') or loc.startswith('https://')
+            ap_started = False
+
+            if not is_remote:
+                fpath = _loc_to_filepath(loc)
+                if not fpath or not os.path.exists(fpath):
+                    print '[iPod Server] Skipping missing track: %s' % item.get('title', loc)
+                    continue
+                nsurl = msg(objc.objc_getClass('NSURL'), 'fileURLWithPath:', to_ns(fpath), argtypes=[ctypes.c_void_p])
+                if not nsurl:
+                    print '[iPod Server] Skipping track with bad URL: %s' % item.get('title', loc)
+                    continue
                 err = ctypes.c_void_p(0)
                 ap = msg(msg(objc.objc_getClass('AVAudioPlayer'), 'alloc'),
                          'initWithContentsOfURL:error:', nsurl, ctypes.byref(err),
                          argtypes=[ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)])
-                if ap:
-                    av_player = ap
-                    av_is_audio_player = True
-                    msg(av_player, 'prepareToPlay')
-                    msg(av_player, 'play')
+                if not ap:
+                    print '[iPod Server] Skipping unplayable track (init failed): %s' % item.get('title', loc)
+                    continue
+                try:
+                    dur = float(msg(ap, 'duration', restype=ctypes.c_double))
+                except Exception:
+                    dur = 0.0
+                if dur <= 0.0:
+                    print '[iPod Server] Skipping 0s/corrupt track: %s' % item.get('title', loc)
+                    msg(ap, 'release')
+                    continue
+                msg(ap, 'prepareToPlay', restype=ctypes.c_byte)
+                play_ok = bool(msg(ap, 'play', restype=ctypes.c_byte))
+                if not play_ok:
+                    init_audio_session()
+                    play_ok = bool(msg(ap, 'play', restype=ctypes.c_byte))
+                if not play_ok:
+                    print '[iPod Server] Skipping track (play returned False): %s' % item.get('title', loc)
                     try:
-                        dur = float(msg(av_player, 'duration', restype=ctypes.c_double))
-                        if dur > 0:
-                            item['dur'] = dur
+                        msg(ap, 'stop')
                     except Exception:
                         pass
+                    msg(ap, 'release')
+                    continue
+                item['dur'] = dur
+                av_player = ap
+                av_is_audio_player = True
+                ap_started = True
+            else:
+                nsurl = msg(objc.objc_getClass('NSURL'), 'URLWithString:', to_ns(_loc_to_url(loc)), argtypes=[ctypes.c_void_p])
+                if not nsurl:
+                    print '[iPod Server] Skipping remote track with bad URL: %s' % item.get('title', loc)
+                    continue
+                ap = msg(msg(objc.objc_getClass('AVPlayer'), 'alloc'), 'initWithURL:', nsurl, argtypes=[ctypes.c_void_p])
+                if not ap:
+                    print '[iPod Server] Skipping remote track (AVPlayer init failed): %s' % item.get('title', loc)
+                    continue
+                av_player = ap
+                av_is_audio_player = False
+                msg(av_player, 'play')
+                ap_started = True
 
-        if not av_player:
-            nsurl = msg(objc.objc_getClass('NSURL'), 'URLWithString:', to_ns(_loc_to_url(item['loc'])), argtypes=[ctypes.c_void_p])
-            if not nsurl:
-                return False
-            av_player = msg(msg(objc.objc_getClass('AVPlayer'), 'alloc'), 'initWithURL:', nsurl, argtypes=[ctypes.c_void_p])
-            av_is_audio_player = False
-            msg(av_player, 'play')
+            if ap_started:
+                url_index = cand_idx
+                url_paused = False
+                url_elapsed = 0.0
+                url_last_pos = 0.0
+                now = time.time()
+                url_started_at = now
+                url_last_tick = now
+                pump_runloop(0.15)
+                return True
 
-        url_paused = False
-        url_elapsed = 0.0
-        url_last_pos = 0.0
-        now = time.time()
-        url_started_at = now
-        url_last_tick = now
-        pump_runloop(0.15)
-        return True
+        print '[iPod Server] No playable tracks in queue (%d checked)' % qlen
+        url_paused = True
+        return False
     finally:
         player_lock.release()
 
@@ -773,7 +841,7 @@ def url_control(path):
             _av_start(url_index + 1)
             return 'next'
         if path == '/prev':
-            _av_start(url_index - 1)
+            _av_start(url_index - 1, step=-1)
             return 'prev'
         return 'noop'
     finally:
@@ -785,7 +853,12 @@ def url_tick():
     global url_elapsed, url_last_tick, url_last_pos, url_paused
     player_lock.acquire()
     try:
-        if not url_mode or not av_player or not url_queue:
+        if not url_mode or not url_queue:
+            url_last_tick = time.time()
+            return
+        if not av_player:
+            if not url_paused:
+                _av_start((url_index + 1) % len(url_queue))
             url_last_tick = time.time()
             return
         now = time.time()
@@ -830,7 +903,7 @@ def url_tick():
                 pos = float(msg(av_player, 'currentTime', restype=ctypes.c_double))
             except Exception:
                 pos = 0.0
-            if pos < 0.5 and (url_last_pos > 0.5 or (now - url_started_at) > 2.0):
+            if pos < 0.5 and (url_last_pos > 0.5 or (now - url_started_at) >= 1.5):
                 finished = True
             elif dur > 0 and url_last_pos >= dur - 1.5:
                 finished = True
@@ -842,6 +915,9 @@ def url_tick():
             if dur > 0 and url_elapsed >= dur - 1.0:
                 finished = True
             elif url_elapsed > 3.0:
+                finished = True
+            elif (now - url_started_at) > 10.0 and url_elapsed < 0.5:
+                print '[iPod Server] Skipping stalled stream: %s' % url_queue[url_index].get('title', '')
                 finished = True
 
         if finished:
@@ -1180,6 +1256,9 @@ class iPodHandler(BaseHTTPServer.BaseHTTPRequestHandler):
                 filename = getattr(file_item, 'filename', '') or 'uploaded_track.mp3'
                 filename = os.path.basename(filename)
                 file_bytes = file_item.value
+                if not file_bytes or len(file_bytes) < 128:
+                    self.send_json_str('{"status": "error", "message": "Invalid or unplayable audio file"}', 400)
+                    return
 
                 # Save to F00
                 fdir = "/var/mobile/Media/iTunes_Control/Music/F00"
@@ -1198,6 +1277,15 @@ class iPodHandler(BaseHTTPServer.BaseHTTPRequestHandler):
                     f.close()
                 os.chmod(disk_path, 0666)
 
+                ok, audio_dur = _validate_audio_file(disk_path)
+                if not ok:
+                    try:
+                        os.remove(disk_path)
+                    except Exception:
+                        pass
+                    self.send_json_str('{"status": "error", "message": "Invalid or unplayable audio file"}', 400)
+                    return
+
                 # Also save to TelegramAudio if uploaded to Telegram playlist
                 clean_title = os.path.splitext(filename)[0]
                 if pl_item == 'Telegram':
@@ -1210,7 +1298,7 @@ class iPodHandler(BaseHTTPServer.BaseHTTPRequestHandler):
                     finally:
                         f2.close()
                     os.chmod(tg_dest, 0666)
-                    save_telegram_meta_entry('tg_upload_' + disk_filename, clean_title, 'Uploaded', 0)
+                    save_telegram_meta_entry('tg_upload_' + disk_filename, clean_title, 'Uploaded', int(audio_dur))
 
                 # Update SQLite database via subproc helper
                 import subprocess
