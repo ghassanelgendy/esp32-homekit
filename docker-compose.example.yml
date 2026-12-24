@@ -17,7 +17,7 @@ services:
       context: .
       dockerfile: Dockerfile.owntone
     container_name: owntone
-    restart: unless-stopped
+    restart: always
     network_mode: host
     privileged: true
     volumes:
@@ -32,7 +32,7 @@ services:
   mosquitto:
     image: eclipse-mosquitto:latest
     container_name: mosquitto
-    restart: unless-stopped
+    restart: always
     ports:
       - "1883:1883"
     volumes:
