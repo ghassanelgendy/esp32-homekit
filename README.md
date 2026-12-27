@@ -33,13 +33,7 @@ One ESP32, one USB cable, and a small Linux server that talks to **Apple Home**,
 
 ## 🧠 How it works
 
-```mermaid
-flowchart LR
-    A["📱 Apple Home<br/>Home Assistant<br/>or a web link"] -->|Wi-Fi or LAN| B["🐧 Linux server<br/>ac_proxy.py"]
-    B ==>|USB cable| C["🔲 ESP32"]
-    C -->|relays| D["💡 Lights and fan"]
-    C -->|infrared| E["❄️ AC and LED strip"]
-```
+<p align="center"><img src="assets/how-it-works.png" alt="Phone to Linux server over Wi-Fi, server to ESP32 over USB, ESP32 to the lights, fan, AC and LED strip" width="100%" /></p>
 
 1. You tap a button on your phone.
 2. The server gets the request and sends a short text command down the USB cable.
@@ -82,7 +76,7 @@ The script stops and restarts a user service called `ac-proxy`, and expects `ard
 **2. Start the server**
 
 ```bash
-pip install pyserial        # or: sudo apt install python3-serial
+sudo apt install python3-serial
 python3 -u ac_proxy.py
 ```
 
