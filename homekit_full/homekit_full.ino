@@ -8,9 +8,10 @@
 #include <esp_system.h>
 #include <esp_wifi.h>
 #include <rom/rtc.h>
+#include "secrets.h"  // copy secrets.example.h to secrets.h
 
 // --- Wi-Fi Credentials ---
-const char* ssid = "Platinum";
+const char* ssid = SECRET_SSID;
 const char* password = "";
 
 // --- Dual IR Setup ---

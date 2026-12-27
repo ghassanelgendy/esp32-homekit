@@ -1,17 +1,13 @@
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <nvs_flash.h>
+#include "secrets.h"  // copy secrets.example.h to secrets.h
 
-const char* ssid = "Gold";
+const char* ssid = SECRET_SSID;
 
 // Candidate passwords to test
 const char* candidates[] = {
-  "017265G!!",
-  "017265g!!",
-  "017265G!",
-  "017265g!",
-  "017265G",
-  "017265g"
+  SECRET_PASSWORD
 };
 const size_t NUM_CANDIDATES = sizeof(candidates) / sizeof(candidates[0]);
 
@@ -106,8 +102,8 @@ void setup() {
   // Test passwords and configurations
   for (size_t c = 0; c < NUM_CANDIDATES; c++) {
     const char* pwd = candidates[c];
-    Serial.printf("\n---> [TEST %d/%d] Trying SSID: '%s' with Password: '%s' <---\n",
-                  (int)(c + 1), (int)NUM_CANDIDATES, ssid, pwd);
+    Serial.printf("\n---> [TEST %d/%d] Trying SSID: '%s' with the password from secrets.h <---\n",
+                  (int)(c + 1), (int)NUM_CANDIDATES, ssid);
 
     // Try normal power first, then lower power
     wifi_power_t powers[] = { WIFI_POWER_19_5dBm, WIFI_POWER_8_5dBm };
@@ -130,8 +126,8 @@ void setup() {
       Serial.println();
 
       if (connected) {
-        Serial.printf("\n>>> MATCH FOUND! Connected with password: '%s' (Power: %s) <<<\n",
-                      pwd, p == 0 ? "19.5dBm" : "8.5dBm");
+        Serial.printf("\n>>> MATCH FOUND! Connected with the password in secrets.h, candidate %d (Power: %s) <<<\n",
+                      (int)(c + 1), p == 0 ? "19.5dBm" : "8.5dBm");
         return;
       }
 

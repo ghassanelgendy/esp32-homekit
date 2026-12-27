@@ -14,7 +14,7 @@ A CNC-cut MDF box for the ESP32 controller, a 4-channel relay board and four ear
 | Folder | What is in it |
 | :--- | :--- |
 | [`cutting/`](cutting) | DXF and SVG for the CNC shop (both open in CorelDRAW), a 1:1 drawing, and the A4 test page |
-| [`wiring/`](wiring) | Eight wiring charts (SVG and PNG) and the script that draws them |
+| [`wiring/`](wiring) | Nine wiring charts (SVG and PNG) and the script that draws them |
 | [`models/`](models) | Blender file, STL of the wood, and a GLB with all parts and wires |
 | [`images/`](images) | Numbered views, renders and earlier concepts |
 
@@ -117,6 +117,8 @@ Remove the yellow JD-VCC jumper. The two 5V sources share GND only. The 1000 µF
 ![Low-voltage power](wiring/4-low-voltage-power.png)
 
 ### 5. Relay signals
+All the low-voltage wires in one picture are in [chart 9](wiring/9-low-voltage-complete.png).
+
 ![Relay signals](wiring/5-relay-signals.png)
 
 ### 6. Link cable

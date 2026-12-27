@@ -153,3 +153,25 @@ c.text(30, 650, 'Power: use the same ESP32 pin your modules use today. Pin order
 c.legend([(SIG[2], 'AC signal'), (SIG[1], 'LED signal'), (P, 'Power'), (GND, 'GND')]); c.save('7-ir')
 
 signals('8. Later: 4 more relays', [18, 19, 21, 22], 5, ['new'] * 4, '8-four-more-relays', 'Second converter, relay board, 5V supply, fuse and plug. Update the firmware, proxy and dashboard first.')
+
+# 9 ---------------------------------------------------------------- complete low-voltage schematic (also /wiring_diagram.jpg)
+c = Chart('ESP32, level converter, relay board and IR: complete low-voltage wiring', h=930); Y = [170, 220, 270, 320]
+for i, y in enumerate(Y):
+    c.wire(SIG[i], (250, y), (520, y)); c.wire(SIG[i], (760, y), (1000, y))
+c.wire(V3, (250, 400), (520, 400))
+c.wire(V5, (250, 450), (450, 450), (450, 600), (880, 600), (880, 400)); c.wire(V5, (760, 400), (1000, 400)); c.dot(V5, 880, 400)
+c.wire(GND, (250, 500), (400, 500), (400, 650), (1340, 650), (1340, 720))
+for x in (640, 1060): c.wire(GND, (x, 650), (x, 540)); c.dot(GND, x, 650)
+c.wire(COIL, (1250, 720), (1250, 540)); c.wire(SIG[2], (250, 720), (520, 720)); c.wire(SIG[1], (250, 805), (520, 805))
+c.box(40, 95, 210, 755, 'ESP32', '', '#e9f5ea', E, ty=130); c.box(520, 95, 240, 445, 'Level converter', '', ty=130)
+c.box(1000, 95, 430, 445, '4-channel relay board', '', '#dbe6ff', '#1c3f94', ty=130)
+c.box(520, 685, 330, 70, 'AC IR module, signal'); c.box(520, 770, 330, 70, 'LED strip IR module, signal'); c.box(1170, 720, 260, 110, '5V 3A supply', '', '#eee', ty=790)
+for y, k, t in [(Y[i], SIG[i], f'GPIO {p}') for i, p in enumerate((25, 26, 33, 32))] + [(400, V3, '3.3V'), (450, V5, '5V'), (500, GND, 'GND'), (720, SIG[2], 'GPIO 27'), (805, SIG[1], 'GPIO 23')]:
+    c.text(235, y+7, t, 19, k, 'end', True)
+for i, y in enumerate(Y):
+    c.text(535, y+7, f'LV{i+1}', 19, SIG[i], bold=True); c.text(745, y+7, f'HV{i+1}', 19, SIG[i], 'end', True); c.text(1015, y+7, f'IN{i+1}', 19, SIG[i], bold=True); c.text(1415, y+7, LOADS[i], 18, '#444', 'end')
+c.text(535, 407, 'LV', 19, V3, bold=True); c.text(745, 407, 'HV', 19, V5, 'end', True); c.text(1015, 407, 'VCC', 19, V5, bold=True)
+c.text(640, 528, 'GND', 18, GND, 'middle', True); c.text(1060, 528, 'GND', 18, GND, 'middle', True); c.text(1250, 528, 'JD-VCC', 18, COIL, 'middle', True)
+c.text(1250, 748, '+V', 18, COIL, 'middle', True); c.text(1340, 748, '-V', 18, GND, 'middle', True)
+c.text(1415, 455, 'Yellow jumper removed', 17, V5, 'end', True); c.text(870, 727, '+ and - also go to the', 16, '#444'); c.text(870, 750, 'ESP32: see chart 7', 16, '#444')
+c.legend([(V5, 'ESP32 5V'), (V3, '3.3V'), (GND, 'GND'), (COIL, 'Supply 5V')]); c.save('9-low-voltage-complete')

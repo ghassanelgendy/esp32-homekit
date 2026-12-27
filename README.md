@@ -97,21 +97,18 @@ An **ESP32 NodeMCU** drives two NEC IR emitters directly and switches a **5V 4-c
 | Function | ESP32 Pin | Notes |
 | :--- | :--- | :--- |
 | **AC IR Transmitter** | `GPIO 27` | 32-bit NEC IR frames for AC power, temp, mode, fan, swing, eco |
-| **LED Strip IR Transmitter** | `GPIO 23` | 32-bit NEC IR frames + staggered boot-off retries<sup>*</sup> |
+| **LED Strip IR Transmitter** | `GPIO 23` | 32-bit NEC IR frames + staggered boot-off retries |
 | **Status Indicator LED** | `GPIO 2` | Onboard blue LED pulsing on IR transmit |
 | **Relay 1 — Main Light** | `GPIO 25` | Active-LOW (`LOW = ON`, `HIGH = OFF`) via 3.3V→5V shifter |
 | **Relay 2 — Fairy Light** | `GPIO 26` | Active-LOW (`LOW = ON`, `HIGH = OFF`) via 3.3V→5V shifter |
 | **Relay 3 — Fan** | `GPIO 33` | Active-LOW (`LOW = ON`, `HIGH = OFF`) via 3.3V→5V shifter |
 | **Relay 4 — Backlight** | `GPIO 32` | Active-LOW (`LOW = ON`, `HIGH = OFF`) via 3.3V→5V shifter |
 
-<sup>*</sup> _The schematic below reflects the earlier Wi-Fi wiring where the LED strip IR emitter used `GPIO 4`. The live USB firmware in [`firmware_usb/firmware_usb.ino`](firmware_usb/firmware_usb.ino) uses `GPIO 23`._
-
 <p align="center">
   <img src="wiring_diagram.jpg" alt="ESP32 smart home wiring diagram" width="88%" />
 </p>
 
-> [!WARNING]
-> **Do not wire from the schematic above.** It joins `5V` to `GND` and ties two relay inputs to `GND`. Use the corrected charts in [`hardware/row-box`](hardware/row-box/README.md#wiring).
+220V wiring, the link cable and close-ups are in the [Row box charts](hardware/row-box/README.md#wiring).
 
 > [!TIP]
 > **Multi-relay power reliability:** Each 5V relay coil draws ~70–90 mA. Powering two or more coils off the ESP32's USB `5V` rail can cause voltage sag (dropping a relay or garbling UART output). Feed the relay board's coil rail (`JD-VCC` / `GND`) from a **dedicated regulated 5V &ge; 2A supply**, add a **470–1000 &micro;F electrolytic capacitor** across the coil supply to absorb inrush spikes, and wire an **RC snubber** across the inductive **Fan** relay's `COM`/`NO` contacts to reduce switching EMI.
@@ -144,7 +141,7 @@ An **ESP32 NodeMCU** drives two NEC IR emitters directly and switches a **5V 4-c
 | [`docker-compose.example.yml`](docker-compose.example.yml), [`config.example.json`](config.example.json) | **Active** | Sanitized Homebridge &amp; Mosquitto templates |
 | [`hardware/row-box/`](hardware/row-box) | **Hardware** | CNC enclosure: build guide, wiring charts, cutting files and 3D models |
 | [`assets/`](assets), [`docs/`](docs) | **Docs** | Archify-validated animated SVGs &amp; interactive Story HTML viewers |
-| `homekit_full.ino`, `Oct.ino`, `newIp.ino`, `esp32_firmware/` | _Legacy_ | Earlier Wi-Fi HTTP ESP32 sketches kept for reference |
+| `homekit_full.ino`, `Oct.ino`, `newIp.ino`, `esp32_firmware/` | _Legacy_ | Earlier Wi-Fi HTTP ESP32 sketches kept for reference. To compile one, copy `secrets.example.h` to `secrets.h` beside the sketch |
 
 ---
 

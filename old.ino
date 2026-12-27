@@ -3,9 +3,10 @@
 #include <IRremoteESP8266.h>
 #include <IRsend.h>
 #include <ArduinoOTA.h>
+#include "secrets.h"  // copy secrets.example.h to secrets.h
 
-const char* ssid = "Chromium";
-const char* password = "017265P!!";
+const char* ssid = SECRET_SSID;
+const char* password = SECRET_PASSWORD;
 
 
 // --- Dual IR Setup ---
