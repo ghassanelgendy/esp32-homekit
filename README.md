@@ -110,6 +110,9 @@ An **ESP32 NodeMCU** drives two NEC IR emitters directly and switches a **5V 4-c
   <img src="wiring_diagram.jpg" alt="ESP32 smart home wiring diagram" width="88%" />
 </p>
 
+> [!WARNING]
+> **Do not wire from the schematic above.** It joins `5V` to `GND` and ties two relay inputs to `GND`. Use the corrected charts in [`hardware/row-box`](hardware/row-box/README.md#wiring).
+
 > [!TIP]
 > **Multi-relay power reliability:** Each 5V relay coil draws ~70–90 mA. Powering two or more coils off the ESP32's USB `5V` rail can cause voltage sag (dropping a relay or garbling UART output). Feed the relay board's coil rail (`JD-VCC` / `GND`) from a **dedicated regulated 5V &ge; 2A supply**, add a **470–1000 &micro;F electrolytic capacitor** across the coil supply to absorb inrush spikes, and wire an **RC snubber** across the inductive **Fan** relay's `COM`/`NO` contacts to reduce switching EMI.
 
@@ -139,6 +142,7 @@ An **ESP32 NodeMCU** drives two NEC IR emitters directly and switches a **5V 4-c
 | [`ipod_control_server.py`](ipod_control_server.py), [`iphone-player/index.html`](iphone-player/index.html) | **Active** | Legacy iPhone 4S local audio server &amp; web UI |
 | [`ac_clap_detector.c`](ac_clap_detector.c) | **Active** | Double-clap acoustic trigger |
 | [`docker-compose.example.yml`](docker-compose.example.yml), [`config.example.json`](config.example.json) | **Active** | Sanitized Homebridge &amp; Mosquitto templates |
+| [`hardware/row-box/`](hardware/row-box) | **Hardware** | CNC enclosure: build guide, wiring charts, cutting files and 3D models |
 | [`assets/`](assets), [`docs/`](docs) | **Docs** | Archify-validated animated SVGs &amp; interactive Story HTML viewers |
 | `homekit_full.ino`, `Oct.ino`, `newIp.ino`, `esp32_firmware/` | _Legacy_ | Earlier Wi-Fi HTTP ESP32 sketches kept for reference |
 
