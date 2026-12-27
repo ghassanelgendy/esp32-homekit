@@ -9,11 +9,10 @@
 #include <esp_wifi.h>
 #include <nvs_flash.h>
 #include <rom/rtc.h>
-#include "secrets.h"  // copy secrets.example.h to secrets.h
 
 // --- Wi-Fi Credentials ---
-const char* ssid = SECRET_SSID;
-const char* password = SECRET_PASSWORD;
+const char* ssid = "Thanos";
+const char* password = "017265TT!!";
 
 // --- Dual IR Setup ---
 const uint16_t kIrAcPin = 27;   // AC IR transmitter on GPIO 27

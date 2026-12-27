@@ -9,11 +9,10 @@
 #include <esp_wifi.h>
 #include <nvs_flash.h>
 #include <rom/rtc.h>
-#include "secrets.h"  // copy secrets.example.h to secrets.h
 
 // --- Wi-Fi Credentials ---
 // Configured for your room AP "Tor" (Open / No Password)
-const char* ssid = SECRET_SSID;
+const char* ssid = "Tor";
 const char* password = "";
 
 // --- Dual IR Setup ---

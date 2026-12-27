@@ -141,7 +141,7 @@ An **ESP32 NodeMCU** drives two NEC IR emitters directly and switches a **5V 4-c
 | [`docker-compose.example.yml`](docker-compose.example.yml), [`config.example.json`](config.example.json) | **Active** | Sanitized Homebridge &amp; Mosquitto templates |
 | [`hardware/row-box/`](hardware/row-box) | **Hardware** | CNC enclosure: build guide, wiring charts, cutting files and 3D models |
 | [`assets/`](assets), [`docs/`](docs) | **Docs** | Archify-validated animated SVGs &amp; interactive Story HTML viewers |
-| `homekit_full.ino`, `Oct.ino`, `newIp.ino`, `esp32_firmware/` | _Legacy_ | Earlier Wi-Fi HTTP ESP32 sketches kept for reference. To compile one, copy `secrets.example.h` to `secrets.h` beside the sketch |
+| `homekit_full.ino`, `Oct.ino`, `newIp.ino`, `esp32_firmware/` | _Legacy_ | Earlier Wi-Fi HTTP ESP32 sketches kept for reference |
 
 ---
 

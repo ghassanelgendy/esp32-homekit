@@ -7,11 +7,10 @@
 #include <IRremoteESP8266.h>
 #include <IRsend.h>
 #include <Preferences.h>
-#include "secrets.h"  // copy secrets.example.h to secrets.h
 
 // --- Wi-Fi Credentials ---
-const char* ssid = SECRET_SSID;
-const char* password = SECRET_PASSWORD;
+const char* ssid = "Tor";
+const char* password = "33120231t";
 
 const uint16_t kIrAcPin = 27;
 const uint16_t kIrLedPin = 23;
