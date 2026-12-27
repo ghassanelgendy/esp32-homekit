@@ -2,7 +2,7 @@
 
 A CNC-cut MDF box for the ESP32 controller, a 4-channel relay board and four earthed 220V sockets. It is two boxes bolted side by side: a **core box** (ESP32, breadboard) and a **power box** (relays, 5V supply, sockets). A second power box can be bolted on later for 8 relays.
 
-![Front view](images/front.jpg)
+![The finished box](../../assets/hero.jpg)
 
 > [!WARNING]
 > This box switches 220V. Keep the plug out of the wall while you work inside, and have an electrician do or check the 220V wiring. Fit a 5A fuse, keep the total under 1000 W, and do not use heaters, irons or kettles on it.

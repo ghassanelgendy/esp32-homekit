@@ -1,215 +1,243 @@
 <div align="center">
 
-# ESP32 HomeKit &amp; Homelab Controller
+<img src="assets/hero.jpg" alt="Render of the controller in its wooden enclosure, with four power sockets on the front" width="100%" />
 
-**Zero-Wi-Fi USB serial room automation, Homebridge &amp; Home Assistant bridges, MQTT fleet power control, and a repurposed iPhone 4S audio appliance.**
+# ESP32 HomeKit & Homelab Controller
 
-<p>
-  <img alt="ESP32 NodeMCU" src="https://img.shields.io/badge/MCU-ESP32%20NodeMCU-0e7490?style=flat-square&logo=espressif&logoColor=white"/>
-  <img alt="USB Serial" src="https://img.shields.io/badge/Link-USB%20Serial%20115200-0891b2?style=flat-square"/>
-  <img alt="Homebridge" src="https://img.shields.io/badge/Bridge-Homebridge-491f59?style=flat-square&logo=homebridge&logoColor=white"/>
-  <img alt="Home Assistant" src="https://img.shields.io/badge/Hub-Home%20Assistant-18bcf2?style=flat-square&logo=homeassistant&logoColor=white"/>
-  <img alt="Mosquitto MQTT" src="https://img.shields.io/badge/Broker-Mosquitto%20MQTT-8250df?style=flat-square&logo=eclipsemosquitto&logoColor=white"/>
-  <img alt="Archify Diagrams" src="https://img.shields.io/badge/Diagrams-Archify%20v3.4-7c3aed?style=flat-square"/>
-  <img alt="Local Only" src="https://img.shields.io/badge/Network-Local--Only-1a7f37?style=flat-square"/>
-</p>
+### Run your lights, fan, AC and LED strip from your phone, with no cloud and no Wi-Fi dropouts.
 
-<p>
-  <a href="#system-architecture">Architecture</a> &bull;
-  <a href="#command-flow-failover--ac-calibration">Control Flow</a> &bull;
-  <a href="#why-wired-usb-instead-of-wi-fi">Why USB?</a> &bull;
-  <a href="#core-subsystems">Subsystems</a> &bull;
-  <a href="#hardware-gpio-pinout--wiring">Hardware</a> &bull;
-  <a href="#quick-start">Quick Start</a> &bull;
-  <a href="#security--privacy-model">Security</a>
-</p>
+One ESP32, one USB cable, and a small Linux server that talks to **Apple Home**, **Home Assistant** or a plain web link.
 
-<table>
-  <tr>
-    <td align="center"><strong>Zero Wi-Fi Drops</strong><br/><sub>Wired USB serial at 115200 baud</sub></td>
-    <td align="center"><strong>~5 ms Relay Response</strong><br/><sub>Direct serial + instant cache</sub></td>
-    <td align="center"><strong>4 Relays + Dual NEC IR</strong><br/><sub>NVS persistence &amp; boot-off guard</sub></td>
-    <td align="center"><strong>0 Public Ports Open</strong><br/><sub>Local LAN + Tailscale / tunnels</sub></td>
-  </tr>
-</table>
+<img alt="ESP32" src="https://img.shields.io/badge/ESP32-USB%20serial-0e7490?style=for-the-badge&logo=espressif&logoColor=white"/>
+<img alt="Apple HomeKit" src="https://img.shields.io/badge/Apple%20Home-ready-111111?style=for-the-badge&logo=apple&logoColor=white"/>
+<img alt="Home Assistant" src="https://img.shields.io/badge/Home%20Assistant-ready-18bcf2?style=for-the-badge&logo=homeassistant&logoColor=white"/>
+<img alt="Local only" src="https://img.shields.io/badge/Cloud-none-1a7f37?style=for-the-badge"/>
+
+**[Quick start](#-quick-start)** &nbsp;·&nbsp; **[Wiring](#-wiring)** &nbsp;·&nbsp; **[Build the box](#-build-the-box)** &nbsp;·&nbsp; **[Fix a problem](#-something-not-working)** &nbsp;·&nbsp; **[API](#-reference)**
 
 </div>
 
 ---
 
-## System Architecture
+## ✨ What it does
+
+| | |
+| :--- | :--- |
+| 💡 **Switches 4 things** | Main light, fairy light, fan and backlight, each on its own relay |
+| ❄️ **Controls a normal AC** | Copies the remote over infrared: power, temperature, mode, fan, swing, eco and timer |
+| 🌈 **Controls an LED strip** | Color, brightness, effects and a sleep timer |
+| 🔁 **Alternates AC and fan** | Swaps between them on a schedule you set |
+| ⚡ **Survives power cuts** | Remembers every relay, and stops the LED strip turning itself on when power returns |
+| 👏 **Listens for claps** | An optional double-clap switch that ignores coins, taps and doors |
+| 🖥️ **Powers your computers** | Turn a PC or laptop on, off or restart it from the same place |
+
+## 🧠 How it works
+
+```mermaid
+flowchart LR
+    A["📱 Apple Home<br/>Home Assistant<br/>or a web link"] -->|Wi-Fi or LAN| B["🐧 Linux server<br/>ac_proxy.py"]
+    B ==>|USB cable| C["🔲 ESP32"]
+    C -->|relays| D["💡 Lights and fan"]
+    C -->|infrared| E["❄️ AC and LED strip"]
+```
+
+1. You tap a button on your phone.
+2. The server gets the request and sends a short text command down the USB cable.
+3. The ESP32 flips a relay or sends an infrared signal.
+
+**Why a cable?** Earlier versions used Wi-Fi and kept dropping off the network. USB fixed that: commands take about 5 ms, there is nothing to reconnect, and the ESP32 is never exposed on your network.
+
+<details>
+<summary><strong>See the detailed, animated architecture</strong></summary>
+<br/>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/system-architecture-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="assets/system-architecture-light.svg" />
-  <img alt="ESP32 HomeKit and Homelab Controller animated system architecture diagram generated by Archify" src="assets/system-architecture-dark.svg" width="100%" />
+  <img alt="Animated system architecture diagram" src="assets/system-architecture-light.svg" width="100%" />
 </picture>
-
-> **Interactive Archify Story:** Open [`docs/system-architecture.html`](docs/system-architecture.html) in a browser to step through the guided walkthrough, pan/zoom, inspect verified source citations in the Semantic Passport, or export views offline.
-
----
-
-## Command Flow, Failover &amp; AC Calibration
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/control-flow-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="assets/control-flow-light.svg" />
-  <img alt="Room control, USB failover, AC hard calibration, and boot guard sequence diagram generated by Archify" src="assets/control-flow-dark.svg" width="100%" />
+  <img alt="Animated control flow: relay toggle, failover, AC calibration and boot guard" src="assets/control-flow-light.svg" width="100%" />
 </picture>
 
-> **Interactive Archify Story:** Open [`docs/control-flow.html`](docs/control-flow.html) to step through relay toggles, automatic USB-to-LAN failover, ceiling-to-floor AC IR calibration, and the power-outage boot guard.
-
----
-
-## Why Wired USB Instead of Wi-Fi?
-
-The earlier ESP32 sketches in this repo (`homekit_full.ino`, `Oct.ino`, `newIp.ino`) exposed an HTTP server directly over Wi-Fi. Moving to pure USB serial (`firmware_usb/firmware_usb.ino` + `ac_proxy.py`) fixed the real-world reliability bottlenecks:
-
-| Dimension | Legacy Wi-Fi Firmware | Live USB Serial Architecture |
-| :--- | :--- | :--- |
-| **Connection stability** | Periodic drops, DHCP/router glitches, reconnect loops | Direct `/dev/ttyUSB*` (`115200 baud`), zero Wi-Fi stack |
-| **Command latency** | HTTP + TCP handshake + mDNS overhead | ~5 ms serial round-trip with instant proxy cache |
-| **Reconnect / reset behavior** | Reconnect storms after AP restarts | `stty -hupcl` prevents DTR resets when reopening the port |
-| **Power-outage recovery** | Relays and LED strip risk drifting out of sync | NVS flash state restore + staggered `LED_OFF` boot retries |
-| **Placement flexibility** | Tied to Wi-Fi signal strength | Optional LAN failover via [`room_pc/esp_room_bridge.py`](room_pc/esp_room_bridge.py) (`:8882`) |
-
----
-
-## Core Subsystems
-
-| Subsystem | Role | Key Files |
-| :--- | :--- | :--- |
-| **USB ESP32 Controller** | Pure serial command processor, NVS persistence, non-blocking NEC IR queue, staggered boot-time `LED_OFF` retries (`1.5s / 3.5s / 6.0s`). | [`firmware_usb/firmware_usb.ino`](firmware_usb/firmware_usb.ino), [`flash_esp32_usb.sh`](flash_esp32_usb.sh) |
-| **AC &amp; Relay Proxy** | Instant-cache HTTP bridge (`:8880`), background status poller, AC/Fan alternate swap scheduler, and automatic USB-to-LAN failover. | [`ac_proxy.py`](ac_proxy.py) |
-| **AC Hard Calibration** | Drives one-way NEC IR AC units to ceiling (`31°C`) → floor (`16°C`) → target temperature to eliminate drift. | [`ac_hard_calibrate.py`](ac_hard_calibrate.py) |
-| **Room PC Failover Bridge** | Lets the ESP32 live on a secondary Room PC over USB while `ac_proxy.py` forwards HTTP traffic over the LAN (`:8882`). | [`room_pc/esp_room_bridge.py`](room_pc/esp_room_bridge.py), [`room_pc/esp-room-bridge.service`](room_pc/esp-room-bridge.service) |
-| **Docker Smart-Home Stack** | Homebridge (`host` mode mDNS → Apple HomeKit) and Eclipse Mosquitto MQTT broker (`:1883`). | [`docker-compose.example.yml`](docker-compose.example.yml), [`config.example.json`](config.example.json) |
-| **Homelab Power &amp; Fleet** | HTTP-to-MQTT power server (`:5005`) plus Linux/Windows agents handling shutdown/reboot commands and LWT availability. | [`homelab_power_server.py`](homelab_power_server.py), [`linux_laptop_agent.py`](linux_laptop_agent.py), [`windows_agent_setup.py`](windows_agent_setup.py) |
-| **iPhone 4S Audio Appliance** | Repurposed iPhone 4S serving a local HTTP audio API (`:5005`) and web player UI with queue, shuffle, and repeat. | [`ipod_control_server.py`](ipod_control_server.py), [`iphone-player/index.html`](iphone-player/index.html) |
-| **Double-Clap Detector** | 16 kHz PCM acoustic spike detector rejecting coins, taps, and door clicks before firing a local lighting webhook. | [`ac_clap_detector.c`](ac_clap_detector.c) |
-
----
-
-## Hardware, GPIO Pinout &amp; Wiring
-
-An **ESP32 NodeMCU** drives two NEC IR emitters directly and switches a **5V 4-channel active-LOW relay board** through a 3.3V→5V logic level converter.
-
-| Function | ESP32 Pin | Notes |
-| :--- | :--- | :--- |
-| **AC IR Transmitter** | `GPIO 27` | 32-bit NEC IR frames for AC power, temp, mode, fan, swing, eco |
-| **LED Strip IR Transmitter** | `GPIO 23` | 32-bit NEC IR frames + staggered boot-off retries |
-| **Status Indicator LED** | `GPIO 2` | Onboard blue LED pulsing on IR transmit |
-| **Relay 1 — Main Light** | `GPIO 25` | Active-LOW (`LOW = ON`, `HIGH = OFF`) via 3.3V→5V shifter |
-| **Relay 2 — Fairy Light** | `GPIO 26` | Active-LOW (`LOW = ON`, `HIGH = OFF`) via 3.3V→5V shifter |
-| **Relay 3 — Fan** | `GPIO 33` | Active-LOW (`LOW = ON`, `HIGH = OFF`) via 3.3V→5V shifter |
-| **Relay 4 — Backlight** | `GPIO 32` | Active-LOW (`LOW = ON`, `HIGH = OFF`) via 3.3V→5V shifter |
-
-<p align="center">
-  <img src="wiring_diagram.jpg" alt="ESP32 smart home wiring diagram" width="88%" />
-</p>
-
-220V wiring, the link cable and close-ups are in the [Row box charts](hardware/row-box/README.md#wiring).
-
-> [!TIP]
-> **Multi-relay power reliability:** Each 5V relay coil draws ~70–90 mA. Powering two or more coils off the ESP32's USB `5V` rail can cause voltage sag (dropping a relay or garbling UART output). Feed the relay board's coil rail (`JD-VCC` / `GND`) from a **dedicated regulated 5V &ge; 2A supply**, add a **470–1000 &micro;F electrolytic capacitor** across the coil supply to absorb inrush spikes, and wire an **RC snubber** across the inductive **Fan** relay's `COM`/`NO` contacts to reduce switching EMI.
-
----
-
-## Audio Double-Clap Detector
-
-[`ac_clap_detector.c`](ac_clap_detector.c) captures 16 kHz audio in 50 ms buffers and requires two distinct high-amplitude, narrow spikes inside a bounded time window—filtering out ambient chatter, coin drops, and door latch clicks before triggering the local webhook.
-
-<p align="center">
-  <img src="clap_waveform.jpg" alt="Double clap detection waveform" width="88%" />
-</p>
-
----
-
-## Repository Layout
-
-| Path | Status | Purpose |
-| :--- | :--- | :--- |
-| [`firmware_usb/firmware_usb.ino`](firmware_usb/firmware_usb.ino) | **Active** | Pure USB serial ESP32 controller firmware (`115200 baud`) |
-| [`ac_proxy.py`](ac_proxy.py) | **Active** | HTTP bridge (`:8880`), status cache, swap loop, USB/LAN failover |
-| [`ac_hard_calibrate.py`](ac_hard_calibrate.py) | **Active** | Floor-ceiling (`31°C → 16°C → target`) AC temperature sync |
-| [`room_pc/`](room_pc) | **Active (optional)** | Secondary Room PC USB-over-LAN failover bridge (`:8882`) |
-| [`homelab_power_server.py`](homelab_power_server.py) | **Active** | Central HTTP-to-MQTT machine power API (`:5005`) |
-| [`linux_laptop_agent.py`](linux_laptop_agent.py) | **Active** | MQTT power/availability daemon for Linux laptops |
-| [`windows_agent_setup.py`](windows_agent_setup.py), [`windows_pc_remote.sh`](windows_pc_remote.sh) | **Active** | Windows PC remote power setup and helper script |
-| [`ipod_control_server.py`](ipod_control_server.py), [`iphone-player/index.html`](iphone-player/index.html) | **Active** | Legacy iPhone 4S local audio server &amp; web UI |
-| [`ac_clap_detector.c`](ac_clap_detector.c) | **Active** | Double-clap acoustic trigger |
-| [`docker-compose.example.yml`](docker-compose.example.yml), [`config.example.json`](config.example.json) | **Active** | Sanitized Homebridge &amp; Mosquitto templates |
-| [`hardware/row-box/`](hardware/row-box) | **Hardware** | CNC enclosure: build guide, wiring charts, cutting files and 3D models |
-| [`assets/`](assets), [`docs/`](docs) | **Docs** | Archify-validated animated SVGs &amp; interactive Story HTML viewers |
-| `homekit_full.ino`, `Oct.ino`, `newIp.ino`, `esp32_firmware/` | _Legacy_ | Earlier Wi-Fi HTTP ESP32 sketches kept for reference |
-
----
-
-## Quick Start
-
-### 1. Start Homebridge &amp; Mosquitto (Docker)
-
-```bash
-cp config.example.json homebridge_config/config.json
-cp docker-compose.example.yml docker-compose.yml
-docker compose up -d
-```
-
-- **Homebridge** uses `network_mode: host` for native mDNS / HomeKit pairing on the LAN.
-- **Mosquitto MQTT** listens on port `1883` for power commands and LWT availability topics.
-
-### 2. Flash the USB ESP32 firmware
-
-```bash
-./flash_esp32_usb.sh
-```
-
-### 3. Run the AC &amp; Relay Proxy
-
-```bash
-python3 -u ac_proxy.py
-```
-
-By default `ac_proxy.py` serves `http://localhost:8880`, attaches directly to `/dev/ttyUSB*` or `/dev/ttyACM*` at `115200 baud` with `-hupcl`, and falls back to `room_pc/esp_room_bridge.py` (`:8882`) when no local USB device is present.
-
-<details>
-<summary><strong>HTTP API &amp; ESP32 Serial Protocol Reference</strong></summary>
-
-#### Key `ac_proxy.py` HTTP Endpoints (`:8880`)
-
-| Endpoint | Description |
-| :--- | :--- |
-| `GET /status` | Cached AC state (`targetTemperature`, `targetHeatingCoolingState`) |
-| `GET /lamps/status` | Cached JSON state for `main`, `fairy`, `fan`, `backlight` |
-| `GET /lamp/<name>/<on\|off>` | Switch a single relay (`main`, `fairy`, `fan`, `backlight`) |
-| `GET /lamp/<name>/status` | Read single relay state (`1` or `0`) |
-| `GET /ac_fan_swap/<on\|off\|status>` | Start, stop, or inspect the AC / Fan alternate swap loop |
-| `GET /ac_fan_swap/duration?value=<pct>` | Adjust swap cycle duration |
-| `GET /targetTemperature?value=<deg>` | Set AC target temperature (`16`–`34`) |
-| `GET /targetHeatingCoolingState?value=<s>` | Set AC mode (`0`=OFF, `1`=HEAT, `2`=COOL, `3`=AUTO) |
-| `GET /led/<on\|off\|status\|mode\|speed>` | Control RGB LED strip via NEC IR |
-| `GET /led/<hue\|saturation\|brightness>?value=<n>` | Adjust LED strip HSV color or brightness |
-
-#### ESP32 USB Serial Commands (`115200 baud`, newline-terminated)
-
-| Command | Response / Action |
-| :--- | :--- |
-| `PING` | `PONG` |
-| `STATUS` | AC state JSON |
-| `LAMPS` | Relay mask JSON (`{"main":..., "fairy":..., "fan":..., "backlight":...}`) |
-| `LED` | LED strip state JSON |
-| `SET lamp <name\|1-4> <1\|0\|on\|off>` | Switch relay and persist 4-bit mask to NVS |
-| `SET ac_temp <deg>` | Queue wakeup + NEC temp steps and save AC snapshot to NVS |
-| `SET ac_state <0-3> [1]` | Apply AC power state (`1` forces IR power press) |
-| `SET led_power <1\|0>` | Send LED IR power frame and cancel boot-off retries |
+Download [`system-architecture.html`](docs/system-architecture.html) or [`control-flow.html`](docs/control-flow.html) and open it in a browser for the step-by-step version.
 
 </details>
 
----
+## 🚀 Quick start
 
-## Security &amp; Privacy Model
+**You need:** a Linux computer with Python 3, an ESP32 on a USB cable, and [`arduino-cli`](https://arduino.github.io/arduino-cli/) with the ESP32 boards and the `IRremoteESP8266` library.
 
-- **Local-only IoT:** The ESP32 runs over physical USB serial with zero Wi-Fi exposure, and cameras/relays communicate strictly on the local network.
-- **Zero router port forwarding:** No inbound ports are opened on the public router.
-- **Private remote access:** Off-LAN control uses **Tailscale**, while web services use **Cloudflare Tunnels** (`cloudflared`).
-- **Automated CI leak checks:** Every push runs [`.github/workflows/pattern-scan.yml`](.github/workflows/pattern-scan.yml) to catch hardcoded IPv4 addresses and credentials.
+**1. Put the firmware on the ESP32**
+
+```bash
+git clone https://github.com/ghassanelgendy/esp32-homekit.git
+cd esp32-homekit
+./flash_esp32_usb.sh
+```
+
+The script stops and restarts a user service called `ac-proxy`, and expects `arduino-cli` at the path set in `CLI=` near the top. Change that line to match your computer.
+
+**2. Start the server**
+
+```bash
+pip install pyserial        # or: sudo apt install python3-serial
+python3 -u ac_proxy.py
+```
+
+**3. Try it**
+
+```bash
+curl localhost:8880/lamp/main/on       # light on
+curl localhost:8880/lamp/main/off      # light off
+curl localhost:8880/lamps/status       # what is on right now
+```
+
+Heard a click? It works. 🎉
+
+**4. Add it to Apple Home** *(optional)*
+
+```bash
+cp config.example.json homebridge_config/config.json
+cp package.example.json homebridge_config/package.json
+cp docker-compose.example.yml docker-compose.yml
+docker compose up -d homebridge mosquitto
+```
+
+In `homebridge_config/config.json`, set your own `username` and `pin`, and replace `YOUR_ESP32_IP` with your server's address and port `8880`. Then scan the Homebridge code in the Home app.
+
+## 🔌 Wiring
+
+<p align="center">
+  <img src="wiring_diagram.jpg" alt="Complete low-voltage wiring: ESP32, level converter, relay board, 5V supply and infrared modules" width="100%" />
+</p>
+
+| What | ESP32 pin |
+| :--- | :--- |
+| Relay 1, main light | `GPIO 25` |
+| Relay 2, fairy light | `GPIO 26` |
+| Relay 3, fan | `GPIO 33` |
+| Relay 4, backlight | `GPIO 32` |
+| AC infrared | `GPIO 27` |
+| LED strip infrared | `GPIO 23` |
+| Status light, on the board | `GPIO 2` |
+
+The relays turn **on** when their pin goes **LOW**.
+
+> [!IMPORTANT]
+> **Give the relays their own 5V supply.** Each one draws about 70 to 90 mA, and USB often cannot run two at once. Remove the yellow `JD-VCC` jumper, feed `JD-VCC` from a separate 5V 2A or larger supply, and join only the grounds.
+
+> [!CAUTION]
+> The relay outputs carry **220V**. Unplug everything before touching them, and have an electrician do or check that side.
+
+📎 **[See all 9 wiring charts](hardware/row-box/README.md#wiring)**, including 220V, one relay close up, and the link cable.
+
+## 📦 Build the box
+
+A modular wooden enclosure, cut on a CNC machine. Everything sits on plates that lift straight out, and a second power box bolts on when you want 8 relays.
+
+| Inside, wired | Every part numbered |
+| :---: | :---: |
+| <img src="hardware/row-box/images/inside-wired.jpg" alt="Inside of the box from above, with wiring" /> | <img src="hardware/row-box/images/power-exploded.jpg" alt="Power box pulled apart with numbered parts" /> |
+
+**[Open the full build guide](hardware/row-box/README.md)** for the shopping list, assembly steps, CNC files (DXF and SVG) and 3D models.
+
+*Status: designed and checked in 3D, not built yet. Test your real parts on the [A4 test page](hardware/row-box/cutting/a4-test-page.pdf) before cutting.*
+
+## 🩺 Something not working?
+
+| What you see | Likely cause | Fix |
+| :--- | :--- | :--- |
+| A relay's red light turns on, but no click | Not enough power for the coil | Add the separate 5V supply |
+| One relay works, two together do not | Same as above | Same as above |
+| The app says "on", but nothing happened | The proxy shows the state you asked for, even if the command failed | Look at the `ac_proxy.py` output for a timeout or error |
+| Nothing responds | The ESP32 was not found on USB | Run `ls /dev/ttyUSB* /dev/ttyACM*` and check the cable |
+| "Permission denied" on the port | Your user cannot use serial ports | `sudo usermod -aG dialout $USER`, then log in again |
+| AC shows the wrong temperature | Infrared is one-way, so it can drift | [Re-sync the AC](#re-sync-the-ac-temperature) |
+
+### Re-sync the AC temperature
+
+With the AC on, this goes to the top, then the bottom, then your temperature. The AC stops at its own limits, so both sides agree again.
+
+```bash
+for t in 34 16 24; do curl "localhost:8880/targetTemperature?value=$t"; sleep 10; done
+```
+
+Change `24` to the temperature you want.
+
+## 🗂️ What is in this repo
+
+| Part | What it is for | Files |
+| :--- | :--- | :--- |
+| **Firmware** | Runs on the ESP32 | [`firmware_usb/`](firmware_usb/firmware_usb.ino) |
+| **Proxy** | Turns web requests into USB commands | [`ac_proxy.py`](ac_proxy.py) |
+| **AC calibration** | Older script for the Wi-Fi version. Use the [re-sync steps](#re-sync-the-ac-temperature) instead | [`ac_hard_calibrate.py`](ac_hard_calibrate.py) |
+| **Room PC bridge** | Lets the ESP32 plug into another computer instead | [`room_pc/`](room_pc) |
+| **Computer power** | Turns PCs and laptops on and off | [`homelab_power_server.py`](homelab_power_server.py), [`linux_laptop_agent.py`](linux_laptop_agent.py), [`windows_agent_setup.py`](windows_agent_setup.py) |
+| **iPhone 4S player** | An old iPhone reused as a music player | [`ipod_control_server.py`](ipod_control_server.py), [`iphone-player/`](iphone-player/index.html) |
+| **Clap switch** | Double-clap detector | [`ac_clap_detector.c`](ac_clap_detector.c) |
+| **Enclosure** | Guide, wiring charts, CNC files, 3D models | [`hardware/row-box/`](hardware/row-box) |
+| **Old Wi-Fi sketches** | Kept for reference, not used | `homekit_full.ino`, `Oct.ino`, `newIp.ino`, `esp32_firmware/` |
+
+## 📚 Reference
+
+<details>
+<summary><strong>Web API</strong>, port 8880</summary>
+
+| Address | What it does |
+| :--- | :--- |
+| `/lamp/<name>/<on\|off>` | Switch `main`, `fairy`, `fan` or `backlight` |
+| `/lamp/<name>/status` | `1` or `0` for one relay |
+| `/lamps/status` | All four relays, as JSON |
+| `/status` | AC state, as JSON |
+| `/targetTemperature?value=<deg>` | Set the AC temperature |
+| `/targetHeatingCoolingState?value=<n>` | AC mode: `0` off, `1` heat, `2` cool, `3` auto |
+| `/calibrate?target=<deg>` | Save the temperature and send it to the AC again |
+| `/ac_fan_swap/<on\|off\|status>` | Alternate between AC and fan |
+| `/ac_fan_swap/duration?value=<pct>` | How long each swap lasts |
+| `/led/<on\|off\|status\|mode\|speed>` | LED strip |
+| `/led/<hue\|saturation\|brightness>?value=<n>` | LED strip color |
+
+</details>
+
+<details>
+<summary><strong>USB commands</strong>, 115200 baud, one per line</summary>
+
+| Command | Result |
+| :--- | :--- |
+| `PING` | `PONG` |
+| `STATUS`, `LAMPS`, `LED` | Current state, as JSON |
+| `SET lamp <name\|1-4> <1\|0\|on\|off>` | Switch a relay and remember it |
+| `SET ac_temp <deg>` | Set the AC temperature and remember it |
+| `SET ac_state <0-3> [1]` | Set the AC mode. A final `1` forces the power press |
+| `SET led_power <1\|0>` | LED strip on or off |
+
+</details>
+
+<details>
+<summary><strong>Running the ESP32 from another computer</strong></summary>
+<br/>
+
+If the server finds no ESP32 on its own USB ports, it forwards commands over the network to [`room_pc/esp_room_bridge.py`](room_pc/esp_room_bridge.py) on port `8882`. Install the bridge on that computer with [`install_room_bridge.sh`](room_pc/install_room_bridge.sh), and start the proxy with `ROOM_BRIDGE_URL` set to its address.
+
+</details>
+
+<details>
+<summary><strong>How the clap switch tells claps from noise</strong></summary>
+<br/>
+
+It records at 16 kHz and looks for two loud, very short spikes close together. Speech is too long, and a single bang is not enough.
+
+<p align="center"><img src="clap_waveform.jpg" alt="Waveform of a detected double clap" width="80%" /></p>
+
+</details>
+
+## 🔒 Private by design
+
+- **No cloud:** everything runs on your own network.
+- **No open router ports:** use Tailscale or a Cloudflare Tunnel to reach it from outside.
+- **No Wi-Fi on the ESP32:** it only talks through the USB cable.
+
+> [!NOTE]
+> The proxy has no password, so anyone on your network can use it. Never expose port `8880` to the internet.
