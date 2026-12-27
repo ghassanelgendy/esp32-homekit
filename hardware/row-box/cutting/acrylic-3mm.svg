@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="220mm" height="133mm" viewBox="0 0 220 133">
+<g id="CUT" fill="none" stroke="#ff0000" stroke-width="0.1"><path d="M12.000 121.000 L17.500 121.000 L17.500 106.000 L94.500 106.000 L94.500 121.000 L130.000 121.000 L130.000 12.000 L12.000 12.000 Z"/>
+<circle cx="116.000" cy="61.000" r="4.000"/>
+<path d="M142.000 121.000 L193.000 121.000 L193.000 12.000 L142.000 12.000 Z"/></g>
+<g id="DRILL" fill="none" stroke="#0000ff" stroke-width="0.1"></g>
+<g id="POCKET" fill="none" stroke="#00aa00" stroke-width="0.1"></g>
+<g id="LABEL" fill="#888888"><text x="15.00" y="118.00" font-size="4" font-family="Arial">16 Divider long</text>
+<text x="145.00" y="118.00" font-size="4" font-family="Arial">17 Divider short</text></g></svg>
