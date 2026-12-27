@@ -6,6 +6,7 @@ import os
 import random
 import sqlite3
 import struct
+import sys
 import threading
 import time
 import urllib
@@ -108,8 +109,9 @@ def init_audio_session():
                 argtypes=[ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)], restype=ctypes.c_byte)
             msg(sess, 'setActive:error:', ctypes.c_byte(1), ctypes.byref(err),
                 argtypes=[ctypes.c_byte, ctypes.POINTER(ctypes.c_void_p)], restype=ctypes.c_byte)
-    except Exception, e:
-        print '[iPod Server] AudioSession init warning:', e
+    except Exception:
+        e = sys.exc_info()[1]
+        print('[iPod Server] AudioSession init warning: %s' % e)
 
 def apply_modes_to_ipod():
     try:
@@ -117,8 +119,9 @@ def apply_modes_to_ipod():
         rp_code = 3 if repeat_mode == 'all' else (2 if repeat_mode == 'one' else 1)
         msg(player, 'setShuffleMode:', sh_code, argtypes=[ctypes.c_long])
         msg(player, 'setRepeatMode:', rp_code, argtypes=[ctypes.c_long])
-    except Exception, e:
-        print '[iPod Server] Error applying modes to iPod:', e
+    except Exception:
+        e = sys.exc_info()[1]
+        print('[iPod Server] Error applying modes to iPod: %s' % e)
 
 def ensure_queue():
     player_lock.acquire()
@@ -131,8 +134,9 @@ def ensure_queue():
             msg(player, 'setQueueWithQuery:', squery, argtypes=[ctypes.c_void_p])
             apply_modes_to_ipod()
             pump_runloop(0.05)
-    except Exception, e:
-        print '[iPod Server] Error ensuring queue:', e
+    except Exception:
+        e = sys.exc_info()[1]
+        print('[iPod Server] Error ensuring queue: %s' % e)
     finally:
         player_lock.release()
 
@@ -156,8 +160,9 @@ def set_volume(val_pct):
         func(sc, sel, ctypes.c_float(val_float), to_ns('Audio/Video'))
         func(sc, sel, ctypes.c_float(val_float), to_ns('MediaPlayback'))
         return True
-    except Exception, e:
-        print '[iPod Server] Error setting volume:', e
+    except Exception:
+        e = sys.exc_info()[1]
+        print('[iPod Server] Error setting volume: %s' % e)
         return False
 
 def route_watchdog():
@@ -179,7 +184,7 @@ def route_watchdog():
                 if not is_picked:
                     uid = msg(r, 'objectForKey:', to_ns('RouteUID'), argtypes=[ctypes.c_void_p])
                     if uid:
-                        print '[Route Watchdog] Activating route: %s' % rname
+                        print('[Route Watchdog] Activating route: %s' % rname)
                         sel = objc.sel_registerName('pickRouteWithUID:')
                         func = ctypes.cast(objc.objc_msgSend, ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p))
                         func(sc, sel, uid)
@@ -216,8 +221,9 @@ def load_telegram_meta():
                     meta[fname] = (title, artist, dur)
             finally:
                 f.close()
-        except Exception, e:
-            print '[iPod Server] load_telegram_meta error:', e
+        except Exception:
+            e = sys.exc_info()[1]
+            print('[iPod Server] load_telegram_meta error: %s' % e)
     return meta
 
 def save_telegram_meta_entry(fname, title, artist='Telegram', dur=0):
@@ -237,8 +243,9 @@ def save_telegram_meta_entry(fname, title, artist='Telegram', dur=0):
                 f.write('%s\t%s\t%s\t%d\n' % (k, t.replace('\t', ' ').replace('\n', ' '), a.replace('\t', ' ').replace('\n', ' '), int(d)))
         finally:
             f.close()
-    except Exception, e:
-        print '[iPod Server] save_telegram_meta_entry error:', e
+    except Exception:
+        e = sys.exc_info()[1]
+        print('[iPod Server] save_telegram_meta_entry error: %s' % e)
 
 def _derive_tg_title_artist(fname):
     stem = os.path.splitext(fname)[0]
@@ -314,8 +321,9 @@ def local_library_items():
                     'dur': float(dur or 0) / 1000.0 if (dur and dur > 10000) else float(dur or 0)
                 })
         conn.close()
-    except Exception, e:
-        print '[iPod Server] local_library_items error:', e
+    except Exception:
+        e = sys.exc_info()[1]
+        print('[iPod Server] local_library_items error: %s' % e)
     return items
 
 def db_playlist_file_items(playlist_name):
@@ -368,8 +376,9 @@ def db_playlist_file_items(playlist_name):
                             'dur': 0.0
                         })
         conn.close()
-    except Exception, e:
-        print '[iPod Server] db_playlist_file_items error:', e
+    except Exception:
+        e = sys.exc_info()[1]
+        print('[iPod Server] db_playlist_file_items error: %s' % e)
     return items
 
 def list_playlists():
@@ -637,8 +646,9 @@ def _validate_audio_file(fpath):
         if dur <= 0.0:
             return False, 0.0
         return True, dur
-    except Exception, e:
-        print '[iPod Server] _validate_audio_file error:', e
+    except Exception:
+        e = sys.exc_info()[1]
+        print('[iPod Server] _validate_audio_file error: %s' % e)
         return False, 0.0
 
 def _av_start(index, step=1):
@@ -667,25 +677,25 @@ def _av_start(index, step=1):
             if not is_remote:
                 fpath = _loc_to_filepath(loc)
                 if not fpath or not os.path.exists(fpath):
-                    print '[iPod Server] Skipping missing track: %s' % item.get('title', loc)
+                    print('[iPod Server] Skipping missing track: %s' % item.get('title', loc))
                     continue
                 nsurl = msg(objc.objc_getClass('NSURL'), 'fileURLWithPath:', to_ns(fpath), argtypes=[ctypes.c_void_p])
                 if not nsurl:
-                    print '[iPod Server] Skipping track with bad URL: %s' % item.get('title', loc)
+                    print('[iPod Server] Skipping track with bad URL: %s' % item.get('title', loc))
                     continue
                 err = ctypes.c_void_p(0)
                 ap = msg(msg(objc.objc_getClass('AVAudioPlayer'), 'alloc'),
                          'initWithContentsOfURL:error:', nsurl, ctypes.byref(err),
                          argtypes=[ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)])
                 if not ap:
-                    print '[iPod Server] Skipping unplayable track (init failed): %s' % item.get('title', loc)
+                    print('[iPod Server] Skipping unplayable track (init failed): %s' % item.get('title', loc))
                     continue
                 try:
                     dur = float(msg(ap, 'duration', restype=ctypes.c_double))
                 except Exception:
                     dur = 0.0
                 if dur <= 0.0:
-                    print '[iPod Server] Skipping 0s/corrupt track: %s' % item.get('title', loc)
+                    print('[iPod Server] Skipping 0s/corrupt track: %s' % item.get('title', loc))
                     msg(ap, 'release')
                     continue
                 msg(ap, 'prepareToPlay', restype=ctypes.c_byte)
@@ -694,7 +704,7 @@ def _av_start(index, step=1):
                     init_audio_session()
                     play_ok = bool(msg(ap, 'play', restype=ctypes.c_byte))
                 if not play_ok:
-                    print '[iPod Server] Skipping track (play returned False): %s' % item.get('title', loc)
+                    print('[iPod Server] Skipping track (play returned False): %s' % item.get('title', loc))
                     try:
                         msg(ap, 'stop')
                     except Exception:
@@ -708,11 +718,11 @@ def _av_start(index, step=1):
             else:
                 nsurl = msg(objc.objc_getClass('NSURL'), 'URLWithString:', to_ns(_loc_to_url(loc)), argtypes=[ctypes.c_void_p])
                 if not nsurl:
-                    print '[iPod Server] Skipping remote track with bad URL: %s' % item.get('title', loc)
+                    print('[iPod Server] Skipping remote track with bad URL: %s' % item.get('title', loc))
                     continue
                 ap = msg(msg(objc.objc_getClass('AVPlayer'), 'alloc'), 'initWithURL:', nsurl, argtypes=[ctypes.c_void_p])
                 if not ap:
-                    print '[iPod Server] Skipping remote track (AVPlayer init failed): %s' % item.get('title', loc)
+                    print('[iPod Server] Skipping remote track (AVPlayer init failed): %s' % item.get('title', loc))
                     continue
                 av_player = ap
                 av_is_audio_player = False
@@ -730,7 +740,7 @@ def _av_start(index, step=1):
                 pump_runloop(0.15)
                 return True
 
-        print '[iPod Server] No playable tracks in queue (%d checked)' % qlen
+        print('[iPod Server] No playable tracks in queue (%d checked)' % qlen)
         url_paused = True
         return False
     finally:
@@ -807,7 +817,8 @@ def play_queue(items, start=0, mix_local=False, shuffle=None, local_max=0, playl
         url_mode = True
         _av_start(start)
         return True, "Playing %d tracks" % len(url_queue)
-    except Exception, e:
+    except Exception:
+        e = sys.exc_info()[1]
         return False, str(e)
     finally:
         player_lock.release()
@@ -917,7 +928,7 @@ def url_tick():
             elif url_elapsed > 3.0:
                 finished = True
             elif (now - url_started_at) > 10.0 and url_elapsed < 0.5:
-                print '[iPod Server] Skipping stalled stream: %s' % url_queue[url_index].get('title', '')
+                print('[iPod Server] Skipping stalled stream: %s' % url_queue[url_index].get('title', ''))
                 finished = True
 
         if finished:
@@ -1034,7 +1045,8 @@ def play_by_playlist(pl_name):
         current_playlist_name = pl_utf8
         user_paused = False
         return True, "Playing playlist %s (%d tracks)" % (pl_utf8, mp_count)
-    except Exception, e:
+    except Exception:
+        e = sys.exc_info()[1]
         return False, str(e)
     finally:
         player_lock.release()
@@ -1134,7 +1146,8 @@ def play_by_track_id(track_id, pl_name=None):
                                   start=0, mix_local=False, shuffle=shuffle_enabled,
                                   playlist_name=pl_utf8 or current_playlist_name or 'Local Library', keep_start=True)
         return False, "Track not found"
-    except Exception, e:
+    except Exception:
+        e = sys.exc_info()[1]
         return False, str(e)
     finally:
         player_lock.release()
@@ -1196,7 +1209,8 @@ conn.close()
             return True, out[4:]
         else:
             return False, out if out else (err.strip() if err else "Unknown error")
-    except Exception, e:
+    except Exception:
+        e = sys.exc_info()[1]
         return False, str(e)
 
 def add_track_to_playlist(pl_name, track_id):
@@ -1275,7 +1289,7 @@ class iPodHandler(BaseHTTPServer.BaseHTTPRequestHandler):
                     f.write(file_bytes)
                 finally:
                     f.close()
-                os.chmod(disk_path, 0666)
+                os.chmod(disk_path, int('666', 8))
 
                 ok, audio_dur = _validate_audio_file(disk_path)
                 if not ok:
@@ -1297,7 +1311,7 @@ class iPodHandler(BaseHTTPServer.BaseHTTPRequestHandler):
                         f2.write(file_bytes)
                     finally:
                         f2.close()
-                    os.chmod(tg_dest, 0666)
+                    os.chmod(tg_dest, int('666', 8))
                     save_telegram_meta_entry('tg_upload_' + disk_filename, clean_title, 'Uploaded', int(audio_dur))
 
                 # Update SQLite database via subproc helper
@@ -1362,7 +1376,7 @@ print "SUCCESS"
                     return
                 if not os.path.exists(AUDIO_DIR):
                     os.makedirs(AUDIO_DIR)
-                    os.chmod(AUDIO_DIR, 0777)
+                    os.chmod(AUDIO_DIR, int('777', 8))
                 remaining = int(self.headers.getheader('content-length', 0))
                 dest = os.path.join(AUDIO_DIR, name)
                 f = open(dest, 'wb')
@@ -1375,7 +1389,7 @@ print "SUCCESS"
                         remaining -= len(chunk)
                 finally:
                     f.close()
-                os.chmod(dest, 0666)
+                os.chmod(dest, int('666', 8))
                 title_p = urllib.unquote(qparams.get('title', [''])[0])
                 artist_p = urllib.unquote(qparams.get('artist', ['Telegram'])[0])
                 dur_p = urllib.unquote(qparams.get('dur', ['0'])[0])
@@ -1385,8 +1399,9 @@ print "SUCCESS"
                 self.send_json_str('{"status": "ok", "message": "saved %s"}' % json_escape(name))
             else:
                 self.send_json_str('{"error": "not found"}', 404)
-        except Exception, e:
-            print '[iPod Server] do_POST Exception:\n', traceback.format_exc()
+        except Exception:
+            e = sys.exc_info()[1]
+            print('[iPod Server] do_POST Exception:\n%s' % traceback.format_exc())
             self.send_json_str('{"error": "%s"}' % json_escape(str(e)), 500)
         finally:
             msg(pool, 'release')
@@ -1582,7 +1597,8 @@ print "SUCCESS"
                     lmax = int(query.get('localmax', ['0'])[0])
                     pl_label = 'Telegram + Local' if mix else 'Telegram'
                     ok, message = play_queue(items, start_i, mix, shuf, lmax, playlist_name=pl_label)
-                except Exception, e:
+                except Exception:
+                    e = sys.exc_info()[1]
                     ok, message = False, str(e)
                 self.send_json_str('{"status": "%s", "message": "%s"}' % (
                     "ok" if ok else "error", json_escape(message)))
@@ -1667,14 +1683,15 @@ print "SUCCESS"
                 self.send_json_str(body)
             else:
                 self.send_json_str('{"error": "not found"}', 404)
-        except Exception, e:
-            print '[iPod Server] do_GET Exception:\n', traceback.format_exc()
+        except Exception:
+            e = sys.exc_info()[1]
+            print('[iPod Server] do_GET Exception:\n%s' % traceback.format_exc())
             self.send_json_str('{"error": "%s"}' % json_escape(str(e)), 500)
         finally:
             msg(pool, 'release')
 
 def run_server():
-    print '[iPod Server] Starting iPod Music REST API Server on port %d...' % HTTP_PORT
+    print('[iPod Server] Starting iPod Music REST API Server on port %d...' % HTTP_PORT)
     init_audio_session()
     ensure_queue()
     set_volume(DEFAULT_VOLUME_PCT)
