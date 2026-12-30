@@ -62,3 +62,4 @@ homebridge_config/package.json
 update_dashboard.py
 !package.example.json
 
+.batcave_media_cache.json

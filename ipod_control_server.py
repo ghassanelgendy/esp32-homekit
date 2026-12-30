@@ -4,6 +4,7 @@ import cgi
 import ctypes
 import os
 import random
+import socket
 import sqlite3
 import struct
 import sys
@@ -20,6 +21,11 @@ DEFAULT_VOLUME_PCT = 25
 DB_PATH = '/var/mobile/Media/iTunes_Control/iTunes/MediaLibrary.sqlitedb'
 AUDIO_DIR = '/var/mobile/Media/TelegramAudio'
 TRACKS_TSV = '/var/mobile/Media/TelegramAudio/tracks.tsv'
+
+BATCAVE_HOST = '192.168.1.100'
+BATCAVE_PORT = 5010
+BATCAVE_PROBE_INTERVAL = 15.0
+BATCAVE_MIX_LIMIT = 120
 
 # Load Objective-C and iOS frameworks
 objc = ctypes.cdll.LoadLibrary('/usr/lib/libobjc.dylib')
@@ -191,6 +197,219 @@ def route_watchdog():
                 break
     except Exception:
         pass
+
+# ----------------- BATCAVE MEDIA INTEGRATION -----------------
+batcave_lock = threading.RLock()
+batcave_online = False
+batcave_all_items = []
+batcave_quran_items = []
+batcave_music_items = []
+batcave_by_id = {}
+batcave_fallback_from = None  # remembers Batcave playlist if we fell back to local while offline
+
+def _is_remote_loc(loc):
+    return bool(loc and (loc.startswith('http://') or loc.startswith('https://')))
+
+def _is_batcave_loc(loc):
+    return bool(loc and loc.startswith('http://%s:%d/' % (BATCAVE_HOST, BATCAVE_PORT)))
+
+def _batcave_http_get(path, timeout=2.0):
+    """Python 2.5-safe timed HTTP/1.0 GET against Batcave media server."""
+    s = None
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(timeout)
+        s.connect((BATCAVE_HOST, BATCAVE_PORT))
+        req = 'GET %s HTTP/1.0\r\nHost: %s:%d\r\nConnection: close\r\n\r\n' % (path, BATCAVE_HOST, BATCAVE_PORT)
+        s.sendall(req)
+        chunks = []
+        while True:
+            chunk = s.recv(8192)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        raw = ''.join(chunks)
+        sep = raw.find('\r\n\r\n')
+        if sep < 0:
+            return 0, ''
+        header = raw[:sep]
+        body = raw[sep + 4:]
+        first_line = header.split('\r\n', 1)[0]
+        parts = first_line.split(' ')
+        code = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 0
+        return code, body
+    except Exception:
+        return 0, ''
+    finally:
+        if s is not None:
+            try:
+                s.close()
+            except Exception:
+                pass
+
+def _batcave_is_reachable(timeout=1.5):
+    code, _ = _batcave_http_get('/health', timeout=timeout)
+    return code == 200
+
+def _batcave_fetch_catalog(timeout=6.0):
+    code, body = _batcave_http_get('/catalog.tsv', timeout=timeout)
+    if code != 200 or not body:
+        return False
+    all_items = []
+    quran_items = []
+    music_items = []
+    by_id = {}
+    for line in body.splitlines():
+        if not line:
+            continue
+        parts = line.split('\t')
+        if len(parts) < 6:
+            continue
+        tid, title, artist, dur_s, cat, url = parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]
+        try:
+            dur = float(dur_s)
+        except Exception:
+            dur = 0.0
+        item = {
+            'id': tid,
+            'title': title or 'Unknown Title',
+            'artist': artist or 'Batcave',
+            'loc': url,
+            'dur': dur,
+            'cat': cat
+        }
+        all_items.append(item)
+        by_id[tid] = item
+        if cat == 'quran':
+            quran_items.append(item)
+        else:
+            music_items.append(item)
+
+    batcave_lock.acquire()
+    try:
+        global batcave_all_items, batcave_quran_items, batcave_music_items, batcave_by_id, batcave_online
+        batcave_all_items = all_items
+        batcave_quran_items = quran_items
+        batcave_music_items = music_items
+        batcave_by_id = by_id
+        batcave_online = True
+    finally:
+        batcave_lock.release()
+    return True
+
+def get_batcave_items(category='all', limit=0, shuffle_sample=False):
+    batcave_lock.acquire()
+    try:
+        if not batcave_online:
+            return []
+        if category == 'quran':
+            src = list(batcave_quran_items)
+        elif category == 'music':
+            src = list(batcave_music_items)
+        else:
+            src = list(batcave_all_items)
+    finally:
+        batcave_lock.release()
+    if not src:
+        return []
+    if shuffle_sample and len(src) > 1:
+        if limit and len(src) > limit:
+            return random.sample(src, limit)
+        random.shuffle(src)
+        return src
+    if limit and len(src) > limit:
+        return src[:limit]
+    return src
+
+def _merge_batcave_into_active_queue():
+    """When Batcave comes back online, blend Batcave tracks into the upcoming queue
+    without interrupting the currently playing track."""
+    global url_base_queue, url_queue, url_playlist_name, current_playlist_name, batcave_fallback_from
+    player_lock.acquire()
+    try:
+        if not url_mode or not url_queue:
+            return
+        target_cat = None
+        if batcave_fallback_from == 'Batcave Quran':
+            target_cat = 'quran'
+        elif batcave_fallback_from == 'Batcave Music':
+            target_cat = 'music'
+        elif batcave_fallback_from == 'Batcave All':
+            target_cat = 'all'
+        elif url_playlist_name in ('Telegram + Local', 'Batcave All', 'Batcave Quran', 'Batcave Music'):
+            if url_playlist_name == 'Batcave Quran':
+                target_cat = 'quran'
+            elif url_playlist_name == 'Batcave Music':
+                target_cat = 'music'
+            else:
+                target_cat = 'all'
+        else:
+            return
+
+        bc_items = get_batcave_items(target_cat, limit=BATCAVE_MIX_LIMIT, shuffle_sample=True)
+        if not bc_items:
+            return
+
+        existing_locs = {}
+        for x in url_queue:
+            existing_locs[x.get('loc', '')] = True
+        additions = [_normalize_queue_item(x, default_artist='Batcave') for x in bc_items if x.get('loc', '') not in existing_locs]
+        if not additions:
+            return
+
+        # Keep current track untouched; blend additions into upcoming tracks
+        upcoming = list(url_queue[url_index + 1:]) + additions
+        if shuffle_enabled and len(upcoming) > 1:
+            random.shuffle(upcoming)
+        url_queue = url_queue[:url_index + 1] + upcoming
+        url_base_queue = list(url_base_queue) + additions
+        if batcave_fallback_from:
+            url_playlist_name = batcave_fallback_from
+            current_playlist_name = batcave_fallback_from
+            batcave_fallback_from = None
+        print('[Batcave Watcher] Merged %d Batcave tracks into active queue (%s)' % (len(additions), url_playlist_name))
+    except Exception:
+        e = sys.exc_info()[1]
+        print('[Batcave Watcher] Merge warning: %s' % e)
+    finally:
+        player_lock.release()
+
+def batcave_watcher_loop():
+    """Background daemon that monitors Batcave availability and merges its media
+    when online without ever stopping local playback when Batcave goes offline."""
+    global batcave_online
+    was_online = False
+    fails = 0
+    last_catalog_refresh = 0.0
+    while True:
+        try:
+            # the 4S Wi-Fi can take 3s+ to answer, so allow 5s and require two misses
+            reachable = _batcave_is_reachable(timeout=5.0)
+            now = time.time()
+            if reachable:
+                fails = 0
+                need_fetch = (not was_online) or (not batcave_all_items) or ((now - last_catalog_refresh) > 900.0)
+                if need_fetch:
+                    if _batcave_fetch_catalog(timeout=6.0):
+                        last_catalog_refresh = now
+                        invalidate_tracks_cache()
+                        if not was_online:
+                            print('[Batcave Watcher] Batcave ONLINE (%d tracks). Merging into queue...' % len(batcave_all_items))
+                            _merge_batcave_into_active_queue()
+                        was_online = True
+                else:
+                    batcave_online = True
+                    was_online = True
+            else:
+                fails += 1
+                if fails >= 2 and (was_online or batcave_online):
+                    print('[Batcave Watcher] Batcave OFFLINE. Staying on local 4S media without stopping.')
+                    batcave_online = False
+                    was_online = False
+                    invalidate_tracks_cache()
+        except Exception:
+            pass
+        time.sleep(BATCAVE_PROBE_INTERVAL)
 
 # ----------------- TELEGRAM & DB HELPERS -----------------
 def get_db():
@@ -381,9 +600,27 @@ def db_playlist_file_items(playlist_name):
         print('[iPod Server] db_playlist_file_items error: %s' % e)
     return items
 
+def local_quran_items():
+    """Return local Quran tracks on the 4S (TelegramAudio + local Quran playlists, no songs)."""
+    seen = {}
+    items = []
+    for x in telegram_audio_items():
+        loc = x.get('loc', '')
+        if loc and loc not in seen:
+            seen[loc] = True
+            items.append(x)
+    for pl in ('قرآن', 'AA - Quran', 'AB - Quran', 'المنشاوي جديد'):
+        for x in db_playlist_file_items(pl):
+            loc = x.get('loc', '')
+            if loc and loc not in seen:
+                seen[loc] = True
+                items.append(x)
+    return items
+
 def list_playlists():
     tg = telegram_audio_items()
     playlists = []
+    bc_quran = get_batcave_items('quran')
     if tg:
         playlists.append({
             "pid": "tg_all",
@@ -393,7 +630,13 @@ def list_playlists():
         playlists.append({
             "pid": "tg_mix",
             "name": "Telegram + Local",
-            "count": len(tg) + 40
+            "count": len(tg) + 40 + (min(len(bc_quran), BATCAVE_MIX_LIMIT) if bc_quran else 0)
+        })
+    if bc_quran:
+        playlists.append({
+            "pid": "bc_quran",
+            "name": "Batcave Quran",
+            "count": len(bc_quran)
         })
     conn = get_db()
     c = conn.cursor()
@@ -422,6 +665,27 @@ def list_tracks(playlist_name=None):
         } for x in telegram_audio_items()]
     if pl_utf8 == "Telegram + Local":
         return list_tracks("Telegram") + list_tracks("__local_only__")
+    if pl_utf8 == "Batcave All":
+        return [{
+            "id": x['id'],
+            "title": x['title'],
+            "artist": x['artist'],
+            "duration": int(x['dur'])
+        } for x in get_batcave_items('all')]
+    if pl_utf8 == "Batcave Quran":
+        return [{
+            "id": x['id'],
+            "title": x['title'],
+            "artist": x['artist'],
+            "duration": int(x['dur'])
+        } for x in get_batcave_items('quran')]
+    if pl_utf8 == "Batcave Music":
+        return [{
+            "id": x['id'],
+            "title": x['title'],
+            "artist": x['artist'],
+            "duration": int(x['dur'])
+        } for x in get_batcave_items('music')]
 
     conn = get_db()
     c = conn.cursor()
@@ -556,6 +820,8 @@ def get_playlist_tracks_map_json():
         if p['count'] <= 0 and pname_u not in (u'Telegram', u'Telegram + Local', u'1', u'AA - Quran', u'AB - Quran', u'قرآن'):
             continue
         named = get_playlist_named_tracks(pname_u)
+        if pname_u in (u'Batcave All', u'Batcave Quran', u'Batcave Music') and len(named) > 150:
+            named = named[:150]
         labels_json = ','.join('"%s"' % json_escape(x['label']) for x in named)
         pl_entries.append('"%s": [%s]' % (json_escape(pname_u), labels_json))
     _cached_playlist_tracks_map_json = '{"status": "ok", "playlists": {%s}}' % (','.join(pl_entries))
@@ -578,6 +844,8 @@ url_elapsed = 0.0
 url_last_tick = 0.0
 url_started_at = 0.0
 url_last_pos = 0.0
+url_stall_pos = 0.0
+url_stall_since = 0.0
 url_playlist_name = "Telegram"
 
 def _loc_to_url(loc):
@@ -651,8 +919,9 @@ def _validate_audio_file(fpath):
         print('[iPod Server] _validate_audio_file error: %s' % e)
         return False, 0.0
 
-def _av_start(index, step=1):
-    global av_player, av_is_audio_player, url_index, url_paused, url_elapsed, url_last_tick, url_started_at, url_last_pos, user_paused
+def _av_start(index, step=1, allow_fallback=True):
+    global av_player, av_is_audio_player, url_index, url_paused, url_elapsed, url_last_tick, url_started_at, url_last_pos, user_paused, url_stall_since
+    global batcave_online, batcave_fallback_from, url_queue, url_base_queue, url_playlist_name, current_playlist_name
     player_lock.acquire()
     try:
         if not url_queue:
@@ -671,7 +940,7 @@ def _av_start(index, step=1):
             cand_idx = (index + attempt * step_dir) % qlen
             item = url_queue[cand_idx]
             loc = item.get('loc') or ''
-            is_remote = loc.startswith('http://') or loc.startswith('https://')
+            is_remote = _is_remote_loc(loc)
             ap_started = False
 
             if not is_remote:
@@ -716,6 +985,13 @@ def _av_start(index, step=1):
                 av_is_audio_player = True
                 ap_started = True
             else:
+                if _is_batcave_loc(loc):
+                    if not batcave_online:
+                        continue
+                    if not _batcave_is_reachable(timeout=4.0):
+                        print('[iPod Server] Batcave became unreachable; skipping remote track: %s' % item.get('title', loc))
+                        batcave_online = False
+                        continue
                 nsurl = msg(objc.objc_getClass('NSURL'), 'URLWithString:', to_ns(_loc_to_url(loc)), argtypes=[ctypes.c_void_p])
                 if not nsurl:
                     print('[iPod Server] Skipping remote track with bad URL: %s' % item.get('title', loc))
@@ -734,11 +1010,32 @@ def _av_start(index, step=1):
                 url_paused = False
                 url_elapsed = 0.0
                 url_last_pos = 0.0
+                url_stall_since = 0.0
                 now = time.time()
                 url_started_at = now
                 url_last_tick = now
                 pump_runloop(0.15)
                 return True
+
+        # No playable tracks in current queue (e.g. Batcave-only playlist when Batcave turned off).
+        # Fall back seamlessly to local 4S Quran media so playback NEVER stops (and never plays songs).
+        if allow_fallback:
+            local_fallback = [_normalize_queue_item(x) for x in local_quran_items()]
+            if not local_fallback:
+                local_fallback = [_normalize_queue_item(x) for x in telegram_audio_items()]
+            if local_fallback:
+                if url_playlist_name in ('Batcave All', 'Batcave Quran', 'Batcave Music'):
+                    batcave_fallback_from = url_playlist_name
+                if shuffle_enabled and len(local_fallback) > 1:
+                    random.shuffle(local_fallback)
+                if len(local_fallback) > 150:
+                    local_fallback = local_fallback[:150]
+                url_base_queue = list(local_fallback)
+                url_queue = list(local_fallback)
+                url_playlist_name = 'Telegram + Local'
+                current_playlist_name = 'Telegram + Local'
+                print('[iPod Server] Batcave unavailable; seamlessly fell back to %d local 4S Quran tracks' % len(url_queue))
+                return _av_start(0, step=1, allow_fallback=False)
 
         print('[iPod Server] No playable tracks in queue (%d checked)' % qlen)
         url_paused = True
@@ -776,20 +1073,23 @@ def _normalize_queue_item(i, default_artist='Telegram'):
         artist = artist.encode('utf-8', 'ignore')
     return {'id': tid, 'title': title, 'artist': artist, 'loc': loc, 'dur': dur}
 
-def play_queue(items, start=0, mix_local=False, shuffle=None, local_max=0, playlist_name='Telegram', keep_start=False):
+def play_queue(items, start=0, mix_local=False, shuffle=None, local_max=0, playlist_name='Telegram', keep_start=False, mix_batcave=False, batcave_category='all', batcave_max=0):
     """items: list of [title, location, duration_seconds] or dicts. mix_local adds the Music
-    library songs; shuffle randomises the final order."""
+    library songs; mix_batcave adds Batcave media when online; shuffle randomises the final order."""
     global url_mode, url_base_queue, url_queue, user_paused, shuffle_enabled, url_playlist_name, current_playlist_name
     player_lock.acquire()
     try:
         raw_items = [_normalize_queue_item(x) for x in items]
-        if not raw_items and not mix_local:
+        if not raw_items and not mix_local and not mix_batcave:
             raw_items = [_normalize_queue_item(x) for x in telegram_audio_items()]
         if mix_local:
             loc = local_library_items()
             if local_max and len(loc) > local_max:
                 loc = random.sample(loc, local_max)
             raw_items += [_normalize_queue_item(x, default_artist='Local Library') for x in loc]
+        if mix_batcave and batcave_online:
+            bc = get_batcave_items(batcave_category, limit=(batcave_max or BATCAVE_MIX_LIMIT), shuffle_sample=True)
+            raw_items += [_normalize_queue_item(x, default_artist='Batcave') for x in bc]
         if not raw_items:
             return False, "Empty queue"
 
@@ -858,10 +1158,23 @@ def url_control(path):
     finally:
         player_lock.release()
 
+class _CMTime(ctypes.Structure):
+    _fields_ = [('value', ctypes.c_longlong), ('timescale', ctypes.c_int),
+                ('flags', ctypes.c_uint), ('epoch', ctypes.c_longlong)]
+
+def _stream_position():
+    """Playback position of the AVPlayer in seconds (CMTime is returned as a struct)."""
+    fn = ctypes.cast(objc.objc_msgSend_stret, ctypes.CFUNCTYPE(None, ctypes.POINTER(_CMTime), ctypes.c_void_p, ctypes.c_void_p))
+    t = _CMTime()
+    fn(ctypes.byref(t), av_player, objc.sel_registerName('currentTime'))
+    if not t.timescale:
+        return 0.0
+    return float(t.value) / t.timescale
+
 def url_tick():
     """Called from the main loop and before /status: keep url_paused synced with actual
     AVAudioPlayer state and advance when the current track has finished."""
-    global url_elapsed, url_last_tick, url_last_pos, url_paused
+    global url_elapsed, url_last_tick, url_last_pos, url_paused, url_stall_pos, url_stall_since
     player_lock.acquire()
     try:
         if not url_mode or not url_queue:
@@ -874,6 +1187,42 @@ def url_tick():
             return
         now = time.time()
         playing = _av_is_actually_playing()
+
+        # If currently streaming from Batcave, detect offline or AVPlayerItem failure immediately
+        if not av_is_audio_player and av_player and not url_paused:
+            cur_loc = url_queue[url_index].get('loc', '')
+            stream_broken = False
+            if _is_batcave_loc(cur_loc) and not batcave_online:
+                print('[iPod Server] Batcave offline during stream; switching to local track immediately')
+                stream_broken = True
+            else:
+                try:
+                    cur_item = msg(av_player, 'currentItem')
+                    if cur_item:
+                        item_status = msg(cur_item, 'status', restype=ctypes.c_long)
+                        if item_status == 2 or msg(cur_item, 'error'):
+                            print('[iPod Server] Remote stream failed (status=%d): %s' % (item_status, url_queue[url_index].get('title', '')))
+                            stream_broken = True
+                except Exception:
+                    pass
+            # A starved stream can keep rate > 0, so watch that the position moves.
+            # (isPlaybackBufferEmpty is always YES on iOS 6, so it cannot be used.)
+            if not stream_broken:
+                try:
+                    pos = _stream_position()
+                    if not url_stall_since or pos != url_stall_pos:
+                        url_stall_pos = pos
+                        url_stall_since = now
+                    elif now - url_stall_since >= 6.0 and now - url_started_at >= 10.0:
+                        print('[iPod Server] Stream stuck at %.1fs; skipping: %s' % (pos, url_queue[url_index].get('title', '')))
+                        stream_broken = True
+                except Exception:
+                    pass
+            if stream_broken:
+                _av_start((url_index + 1) % len(url_queue))
+                url_last_tick = time.time()
+                return
+
         if playing:
             if url_paused:
                 url_paused = False
@@ -896,6 +1245,7 @@ def url_tick():
         # Not playing right now
         url_last_tick = now
         if url_paused:
+            url_stall_since = 0.0
             try:
                 if msg(player, 'playbackState', restype=ctypes.c_long) == 1:
                     stop_queue()
@@ -927,7 +1277,7 @@ def url_tick():
                 finished = True
             elif url_elapsed > 3.0:
                 finished = True
-            elif (now - url_started_at) > 10.0 and url_elapsed < 0.5:
+            elif (now - url_started_at) > 8.0 and url_elapsed < 0.5:
                 print('[iPod Server] Skipping stalled stream: %s' % url_queue[url_index].get('title', ''))
                 finished = True
 
@@ -1010,18 +1360,33 @@ def set_repeat_mode(mode_str):
         player_lock.release()
 
 def play_by_playlist(pl_name):
-    global current_playlist_name, user_paused
+    global current_playlist_name, user_paused, batcave_fallback_from
     player_lock.acquire()
     try:
         pl_utf8 = to_utf8(pl_name)
+        batcave_fallback_from = None
         if pl_utf8 == 'Telegram':
             tg_items = telegram_audio_items()
             if not tg_items:
                 return False, "No Telegram tracks found"
             return play_queue(tg_items, start=0, mix_local=False, shuffle=shuffle_enabled, playlist_name='Telegram')
         if pl_utf8 == 'Telegram + Local':
+            lq_items = local_quran_items()
+            if len(lq_items) > 120:
+                lq_items = random.sample(lq_items, 120)
+            return play_queue(lq_items, start=0, mix_local=False, shuffle=shuffle_enabled,
+                              playlist_name='Telegram + Local', mix_batcave=True, batcave_category='quran',
+                              batcave_max=BATCAVE_MIX_LIMIT)
+        if pl_utf8 in ('Batcave All', 'Batcave Quran', 'Batcave Music'):
+            cat = 'quran' if pl_utf8 == 'Batcave Quran' else ('music' if pl_utf8 == 'Batcave Music' else 'all')
+            bc_items = get_batcave_items(cat, limit=250, shuffle_sample=True)
+            if bc_items:
+                return play_queue(bc_items, start=0, mix_local=False, shuffle=shuffle_enabled, playlist_name=pl_utf8)
+            # Batcave is currently offline: never stop — fall back to local and remember desired playlist
+            batcave_fallback_from = pl_utf8
             tg_items = telegram_audio_items()
-            return play_queue(tg_items, start=0, mix_local=True, shuffle=shuffle_enabled, local_max=40, playlist_name='Telegram + Local')
+            return play_queue(tg_items, start=0, mix_local=True, shuffle=shuffle_enabled, local_max=40,
+                              playlist_name='Telegram + Local')
 
         db_items = db_playlist_file_items(pl_name)
         if len(db_items) > 0:
@@ -1061,7 +1426,7 @@ def play_by_track_id(track_id, pl_name=None):
             return False, "No track specified"
 
         # Resolve human-readable track label / title / search query if not a raw ID
-        is_raw_id = tid_str.startswith('tg:')
+        is_raw_id = tid_str.startswith('tg:') or tid_str.startswith('bc:')
         if not is_raw_id:
             try:
                 int(tid_str)
@@ -1099,6 +1464,20 @@ def play_by_track_id(track_id, pl_name=None):
             if not matched:
                 return False, "Track not found: %s" % tid_str
             tid_str = matched['id']
+
+        if tid_str.startswith('bc:'):
+            batcave_lock.acquire()
+            try:
+                bc_item = batcave_by_id.get(tid_str)
+            finally:
+                batcave_lock.release()
+            if not bc_item or not batcave_online:
+                return False, "Batcave track unavailable (Batcave offline)"
+            cat = 'quran' if pl_utf8 == 'Batcave Quran' else ('music' if pl_utf8 == 'Batcave Music' else 'all')
+            rest_bc = [x for x in get_batcave_items(cat, limit=200, shuffle_sample=True) if x.get('id') != tid_str]
+            target_pl = pl_utf8 if pl_utf8 in ('Batcave All', 'Batcave Quran', 'Batcave Music') else 'Batcave All'
+            return play_queue([bc_item] + rest_bc, start=0, mix_local=False, shuffle=shuffle_enabled,
+                              playlist_name=target_pl, keep_start=True)
 
         if tid_str.startswith('tg:'):
             fname = tid_str[3:]
@@ -1446,13 +1825,14 @@ print "SUCCESS"
                         st_str = 'playing' if actual_playing else 'paused'
                         art_str = cur.get('artist') or 'Telegram'
                         pl_str = url_playlist_name or 'Telegram'
-                        self.send_json_str('{"state": "%s", "title": "%s", "artist": "%s", "album": "%d/%d", "volume": %d, "current_track_id": "%s", "playlist": "%s", "shuffle": %s, "repeat": "%s"}' % (
+                        self.send_json_str('{"state": "%s", "title": "%s", "artist": "%s", "album": "%d/%d", "volume": %d, "current_track_id": "%s", "playlist": "%s", "shuffle": %s, "repeat": "%s", "batcave_online": %s}' % (
                             st_str, json_escape(cur.get('title', '')), json_escape(art_str),
                             url_index + 1, len(url_queue), get_volume(),
                             json_escape(cur.get('id', 'q%d' % url_index)),
                             json_escape(pl_str),
                             'true' if shuffle_enabled else 'false',
-                            repeat_mode))
+                            repeat_mode,
+                            'true' if batcave_online else 'false'))
                         return
                 finally:
                     player_lock.release()
@@ -1674,11 +2054,12 @@ print "SUCCESS"
                 finally:
                     player_lock.release()
 
-                body = '{"state": "%s", "title": "%s", "artist": "%s", "album": "%s", "volume": %d, "current_track_id": "%s", "playlist": "%s", "shuffle": %s, "repeat": "%s"}' % (
+                body = '{"state": "%s", "title": "%s", "artist": "%s", "album": "%s", "volume": %d, "current_track_id": "%s", "playlist": "%s", "shuffle": %s, "repeat": "%s", "batcave_online": %s}' % (
                     state_str, json_escape(title), json_escape(artist), json_escape(album),
                     get_volume(), str(cur_pid), json_escape(current_playlist_name),
                     'true' if shuffle_enabled else 'false',
-                    repeat_mode
+                    repeat_mode,
+                    'true' if batcave_online else 'false'
                 )
                 self.send_json_str(body)
             else:
@@ -1695,10 +2076,23 @@ def run_server():
     init_audio_session()
     ensure_queue()
     set_volume(DEFAULT_VOLUME_PCT)
-    tg_items = telegram_audio_items()
-    if tg_items:
-        # Start with Telegram + Local queue ready
-        play_queue(tg_items, start=0, mix_local=True, shuffle=True, local_max=40, playlist_name='Telegram + Local')
+
+    # Quick initial Batcave check (never blocks >1.5s if Batcave is off)
+    if _batcave_is_reachable(timeout=1.5):
+        _batcave_fetch_catalog(timeout=5.0)
+
+    watcher = threading.Thread(target=batcave_watcher_loop)
+    watcher.setDaemon(True)
+    watcher.start()
+
+    lq_items = local_quran_items()
+    if lq_items or batcave_online:
+        if len(lq_items) > 120:
+            lq_items = random.sample(lq_items, 120)
+        # Start with Local Quran + Batcave Quran mixed (never songs)
+        play_queue(lq_items, start=0, mix_local=False, shuffle=True,
+                   playlist_name='Telegram + Local', mix_batcave=True, batcave_category='quran',
+                   batcave_max=BATCAVE_MIX_LIMIT)
     else:
         msg(player, 'play')
         pump_runloop(0.2)
