@@ -346,7 +346,7 @@ def _merge_batcave_into_active_queue():
         else:
             return
 
-        bc_items = get_batcave_items(target_cat, limit=BATCAVE_MIX_LIMIT, shuffle_sample=True)
+        bc_items = get_batcave_items(target_cat, limit=0 if (batcave_fallback_from or url_playlist_name) == 'Batcave Quran' else BATCAVE_MIX_LIMIT, shuffle_sample=True)
         if not bc_items:
             return
 
@@ -1379,7 +1379,7 @@ def play_by_playlist(pl_name):
                               batcave_max=BATCAVE_MIX_LIMIT)
         if pl_utf8 in ('Batcave All', 'Batcave Quran', 'Batcave Music'):
             cat = 'quran' if pl_utf8 == 'Batcave Quran' else ('music' if pl_utf8 == 'Batcave Music' else 'all')
-            bc_items = get_batcave_items(cat, limit=250, shuffle_sample=True)
+            bc_items = get_batcave_items(cat, limit=0 if cat == 'quran' else 250, shuffle_sample=True)
             if bc_items:
                 return play_queue(bc_items, start=0, mix_local=False, shuffle=shuffle_enabled, playlist_name=pl_utf8)
             # Batcave is currently offline: never stop — fall back to local and remember desired playlist
@@ -1474,7 +1474,7 @@ def play_by_track_id(track_id, pl_name=None):
             if not bc_item or not batcave_online:
                 return False, "Batcave track unavailable (Batcave offline)"
             cat = 'quran' if pl_utf8 == 'Batcave Quran' else ('music' if pl_utf8 == 'Batcave Music' else 'all')
-            rest_bc = [x for x in get_batcave_items(cat, limit=200, shuffle_sample=True) if x.get('id') != tid_str]
+            rest_bc = [x for x in get_batcave_items(cat, limit=0 if cat == 'quran' else 200, shuffle_sample=True) if x.get('id') != tid_str]
             target_pl = pl_utf8 if pl_utf8 in ('Batcave All', 'Batcave Quran', 'Batcave Music') else 'Batcave All'
             return play_queue([bc_item] + rest_bc, start=0, mix_local=False, shuffle=shuffle_enabled,
                               playlist_name=target_pl, keep_start=True)

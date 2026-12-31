@@ -29,14 +29,23 @@ AUDIO_EXTS = (".mp3", ".m4a", ".aac", ".wav")
 
 # All Batcave Quran sources merged in one place (no Music/songs)
 MEDIA_SOURCES = [
-    {"path": "/mnt/sda5/Quran", "category": "quran", "default_artist": "Al-Minshawi / Quran"},
-    {"path": "/mnt/sda6/Media/Quran", "category": "quran", "default_artist": "Quran"},
-    {"path": "/mnt/sda6/Quran", "category": "quran", "default_artist": "Quran"},
+    {"path": "/mnt/sda5/Quran", "category": "quran", "default_artist": "Quran"},
 ]
 
 FOLDER_ARTIST_MAP = {
-    "14642": "الشيخ عبد الباسط عبد الصمد",
-    "9925": "الشيخ محمد صديق المنشاوي",
+    "Abdulbasit Abdulsamad - Murattal (Egyptian Radio)": "الشيخ عبد الباسط عبد الصمد",
+    "Abdulbasit Abdulsamad - Mujawwad": "الشيخ عبد الباسط عبد الصمد",
+    "عبدالباسط عبدالصمد مرتل": "الشيخ عبد الباسط عبد الصمد",
+    "Muhammad Siddiq Al-Minshawi - Murattal (Egyptian Radio)": "الشيخ محمد صديق المنشاوي",
+    "المنشاوي مرتل جديد": "الشيخ محمد صديق المنشاوي",
+    "المنشاوي مرتل كامل": "الشيخ محمد صديق المنشاوي",
+    "المنشاوي مصحف الاذاعه كامل": "الشيخ محمد صديق المنشاوي",
+    "Maher Al-Muaiqly": "ماهر المعيقلي",
+    "أبو العينين شعيشع": "أبو العينين شعيشع",
+    "بدر التركي": "بدر التركي",
+    "محمد رفعت طلعت": "محمد رفعت",
+    "محمود علي البنا مرتل": "محمود علي البنا",
+    "مصطفى اسماعيل مرتل": "مصطفى إسماعيل",
 }
 
 catalog_lock = threading.RLock()
@@ -141,6 +150,10 @@ def _derive_metadata(filepath, source_root, default_artist, cached_entry=None):
     title, artist = _parse_id3_from_head(head)
     rel = os.path.relpath(filepath, source_root)
     parts = rel.split(os.sep)
+
+    # A known reciter folder beats the ID3 tag, which is often missing or a site name
+    if len(parts) >= 2 and parts[0] in FOLDER_ARTIST_MAP:
+        artist = FOLDER_ARTIST_MAP[parts[0]]
 
     if not artist:
         if len(parts) >= 2:
